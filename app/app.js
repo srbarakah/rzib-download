@@ -1,0 +1,1940 @@
+/* ClockIn — app pekerja & admin */
+(function () {
+  "use strict";
+
+  // ===================================================================
+  //  Utiliti
+  // ===================================================================
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const app = $("#app");
+  const isAndroid = !!(window.AndroidBridge && window.AndroidBridge.isAndroid);
+  const testMode = /[?&]test=1/.test(location.search);
+  // "pekerja" = app punch; "hr" = app HR sahaja
+  const MODE = isAndroid && window.AndroidBridge.appMode ? window.AndroidBridge.appMode()
+    : (/[?&]mode=hr/.test(location.search) ? "hr" : "pekerja");
+  const IS_HR = MODE === "hr";
+  const APP_NAME = IS_HR ? "ClockIn HR" : "ClockIn";
+  const canPunch = !IS_HR;   // web: punch guna gambar + GPS (tanpa cap jari)
+  const isWeb = !isAndroid && !testMode;
+  if (IS_HR) {
+    const r = document.documentElement.style;
+    r.setProperty("--brand", "#1E3A8A"); r.setProperty("--brand-d", "#172554"); r.setProperty("--brand-l", "#DBEAFE");
+  }
+  document.title = APP_NAME;
+  if (IS_HR) document.body.classList.add("hr");
+
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const pad = (n) => String(n).padStart(2, "0");
+  const HARI = ["Ahad", "Isnin", "Selasa", "Rabu", "Khamis", "Jumaat", "Sabtu"];
+  const BULAN = ["Jan", "Feb", "Mac", "Apr", "Mei", "Jun", "Jul", "Ogo", "Sep", "Okt", "Nov", "Dis"];
+  const dateKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const fmtTime = (d, sec) => `${pad(d.getHours())}:${pad(d.getMinutes())}${sec ? ":" + pad(d.getSeconds()) : ""}`;
+  const fmtDate = (d) => `${HARI[d.getDay()]}, ${d.getDate()} ${BULAN[d.getMonth()]} ${d.getFullYear()}`;
+  const fmtDateShort = (d) => `${HARI[d.getDay()].slice(0, 3)} ${d.getDate()} ${BULAN[d.getMonth()]}`;
+  const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const parseKey = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
+  const minutesOf = (hhmm) => { const [h, m] = String(hhmm || "00:00").split(":").map(Number); return h * 60 + (m || 0); };
+  const initials = (n) => (n || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+  const fmtDur = (min) => (min == null ? "—" : `${Math.floor(min / 60)}j ${pad(Math.round(min % 60))}m`);
+
+  function distance(lat1, lng1, lat2, lng2) {
+    const R = 6371000, toR = (x) => (x * Math.PI) / 180;
+    const a = Math.sin(toR(lat2 - lat1) / 2) ** 2 + Math.cos(toR(lat1)) * Math.cos(toR(lat2)) * Math.sin(toR(lng2 - lng1) / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+
+  let toastTimer;
+  window.toast = function (msg, kind) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.className = "toast " + (kind || "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.add("hidden"), 3200);
+  };
+
+  // ---------- Ikon ----------
+  const I = {
+    fp: '<svg viewBox="0 0 24 24"><path d="M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2-.13-.24-.04-.55.2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67-.09.18-.26.28-.44.28zM3.5 9.72c-.1 0-.2-.03-.29-.09-.23-.16-.28-.47-.12-.7.99-1.4 2.25-2.5 3.75-3.27C9.98 4.04 14 4.03 17.15 5.65c1.5.77 2.76 1.86 3.75 3.25.16.22.11.54-.12.7-.23.16-.54.11-.7-.12-.9-1.26-2.04-2.25-3.39-2.94-2.87-1.47-6.54-1.47-9.4.01-1.36.7-2.5 1.7-3.4 2.96-.08.14-.23.21-.39.21zm6.25 12.07c-.13 0-.26-.05-.35-.15-.87-.87-1.34-1.43-2.01-2.64-.69-1.23-1.05-2.73-1.05-4.34 0-2.97 2.54-5.39 5.66-5.39s5.66 2.42 5.66 5.39c0 .28-.22.5-.5.5s-.5-.22-.5-.5c0-2.42-2.09-4.39-4.66-4.39-2.57 0-4.66 1.97-4.66 4.39 0 1.44.32 2.77.93 3.85.64 1.15 1.08 1.64 1.85 2.42.19.2.19.51 0 .71-.11.1-.24.15-.37.15zm7.17-1.85c-1.19 0-2.24-.3-3.1-.89-1.49-1.01-2.38-2.65-2.38-4.39 0-.28.22-.5.5-.5s.5.22.5.5c0 1.41.72 2.74 1.94 3.56.71.48 1.54.71 2.54.71.24 0 .64-.03 1.04-.1.27-.05.53.13.58.41.05.27-.13.53-.41.58-.57.11-1.07.12-1.21.12zM14.91 22c-.04 0-.09-.01-.13-.02-1.59-.44-2.63-1.03-3.72-2.1-1.4-1.39-2.17-3.24-2.17-5.22 0-1.62 1.38-2.94 3.08-2.94 1.7 0 3.08 1.32 3.08 2.94 0 1.07.93 1.94 2.08 1.94s2.08-.87 2.08-1.94c0-3.77-3.25-6.83-7.25-6.83-2.84 0-5.44 1.58-6.61 4.03-.39.81-.59 1.76-.59 2.8 0 .78.07 2.01.67 3.61.1.26-.03.55-.29.64-.26.1-.55-.04-.64-.29-.49-1.31-.73-2.61-.73-3.96 0-1.2.23-2.29.68-3.24 1.33-2.79 4.28-4.6 7.51-4.6 4.55 0 8.25 3.51 8.25 7.83 0 1.62-1.38 2.94-3.08 2.94s-3.08-1.32-3.08-2.94c0-1.07-.93-1.94-2.08-1.94s-2.08.87-2.08 1.94c0 1.71.66 3.31 1.87 4.51.95.94 1.86 1.46 3.27 1.85.27.07.42.35.35.61-.05.23-.26.38-.47.38z"/></svg>',
+    pin: '<svg viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 010-5 2.5 2.5 0 010 5z"/></svg>',
+    cam: '<svg viewBox="0 0 24 24"><path d="M12 15.2a3.2 3.2 0 100-6.4 3.2 3.2 0 000 6.4z"/><path d="M9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>',
+    ok: '<svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>',
+    x: '<svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>',
+    lock: '<svg viewBox="0 0 24 24"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>',
+    phone: '<svg viewBox="0 0 24 24"><path d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"/></svg>',
+    today: '<svg viewBox="0 0 24 24"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7z"/></svg>',
+    users: '<svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>',
+    list: '<svg viewBox="0 0 24 24"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg>',
+    cog: '<svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>',
+    bell: '<svg viewBox="0 0 24 24"><path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>',
+    cup: '<svg viewBox="0 0 24 24"><path d="M20 3H4v10c0 2.21 1.79 4 4 4h6c2.21 0 4-1.79 4-4v-3h2c1.11 0 2-.89 2-2V5c0-1.11-.89-2-2-2zm0 5h-2V5h2v3zM2 21h18v-2H2v2z"/></svg>',
+    out: '<svg viewBox="0 0 24 24"><path d="M10.09 15.59L11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5a2 2 0 00-2 2v4h2V5h14v14H5v-4H3v4a2 2 0 002 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>',
+    refresh: '<svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>',
+  };
+
+  // ===================================================================
+  //  Keadaan
+  // ===================================================================
+  const S = {
+    sb: null, cfgFromFile: false, me: null, settings: null, tab: "today",
+    clockTimer: null, stream: null,
+  };
+
+  // Waktu kerja tetap? (OFF = jadual tak tetap, tiada kiraan lewat/balik awal)
+  const useWH = () => !S.settings || S.settings.use_work_hours !== false;
+  const breakLimit = () => (S.settings && S.settings.break_minutes) || 60;
+  // Jam bekerja sehari (sasaran)
+  const useDaily = () => !!(S.settings && S.settings.use_daily_hours);
+  const dailyMin = () => Math.round(((S.settings && S.settings.daily_hours) || 8) * 60);
+  const inclBreak = () => !!(S.settings && S.settings.hours_include_break);
+  // Pantau keluar kawasan semasa bekerja
+  const monitorOn = () => !!(S.settings && S.settings.away_monitor && S.settings.office_lat != null && S.settings.office_lng != null);
+  const awayMin = () => (S.settings && S.settings.away_minutes) || 5;
+  const breakGrace = () => (S.settings && S.settings.break_grace != null ? S.settings.break_grace : 10);
+  const hms = (sec) => { sec = Math.max(0, Math.floor(sec)); return `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec / 60) % 60)}:${pad(sec % 60)}`; };
+  const fmtHM = (min) => (min == null ? "" : `${Math.floor(min / 60)}:${pad(Math.round(min % 60) === 60 ? 59 : Math.round(min % 60))}`);
+  const TYPE = {
+    in: { label: "Mula Kerja", short: "MULA KERJA", done: "Mula kerja" },
+    out: { label: "Tamat Kerja", short: "TAMAT KERJA", done: "Tamat kerja" },
+    break_out: { label: "Mula Rehat", short: "MULA REHAT", done: "Mula rehat" },
+    break_in: { label: "Tamat Rehat", short: "TAMAT REHAT", done: "Tamat rehat" },
+  };
+
+  function deviceId() {
+    if (isAndroid) return window.AndroidBridge.deviceId();
+    let id = localStorage.getItem("srk_web_device");
+    if (!id) { id = "web-" + Math.random().toString(36).slice(2, 12); localStorage.setItem("srk_web_device", id); }
+    return id;
+  }
+
+  function stopTimers() {
+    clearInterval(S.clockTimer); S.clockTimer = null;
+    stopCamera();
+  }
+
+  // ---------- Modal ----------
+  function openModal(html, onClose) {
+    $("#modal-body").innerHTML = html;
+    $("#modal").classList.remove("hidden");
+    S.onModalClose = onClose || null;
+  }
+  function closeModal() {
+    $("#modal").classList.add("hidden");
+    $("#modal-body").innerHTML = "";
+    stopCamera();
+    const cb = S.onModalClose; S.onModalClose = null;
+    if (cb) cb();
+  }
+  $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" && !S.modalLocked) closeModal(); });
+
+  window.__onBack = function () {
+    if (!$("#modal").classList.contains("hidden")) { if (!S.modalLocked) closeModal(); return true; }
+    if (IS_HR && S.me && navBack()) return true;
+    return false;
+  };
+
+  async function guard(fn) {
+    try { return await fn(); }
+    catch (e) {
+      if (e.status === 401) { await S.sb.signOut(); toast("Sesi tamat. Sila log masuk semula.", "err"); renderAuth(); return; }
+      toast(e.message || String(e), "err");
+      throw e;
+    }
+  }
+
+  // ===================================================================
+  //  Mula
+  // ===================================================================
+  // Kod jemputan dari link (app pekerja sahaja)
+  function applyInvite(code) {
+    if (IS_HR || !code) return;
+    if (S.sb && S.sb.session) { toast("Anda sudah log masuk. Log keluar dulu untuk daftar akaun baharu.", "err"); return; }
+    if (!S.sb) { S.pendingInvite = code; return; }
+    renderAuth("signup");
+    const i = $("#a-inv");
+    if (i) { i.value = code; i.dispatchEvent(new Event("input")); }
+  }
+  window.__onInvite = (c) => applyInvite(c);
+
+  function boot() {
+    const fileCfg = window.APP_CONFIG || {};
+    let cfg = null;
+    if (fileCfg.SUPABASE_URL && fileCfg.SUPABASE_KEY) { cfg = fileCfg; S.cfgFromFile = true; }
+    else { try { cfg = JSON.parse(localStorage.getItem("srk_cfg") || "null"); } catch (_) {} }
+    if (!cfg) return renderSetup();
+    S.sb = new SB(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
+    const inv = isAndroid ? (window.AndroidBridge.takeInviteCode ? window.AndroidBridge.takeInviteCode() : "")
+      : ((location.search.match(/[?&]k=([A-Za-z0-9]{6})/) || [])[1] || "").toUpperCase();   // web: ?k=KOD
+    if (!S.sb.session) { if (inv && !IS_HR) return applyInvite(inv); return renderAuth(); }
+    if (inv && !IS_HR) setTimeout(() => toast("Anda sudah log masuk. Log keluar dulu untuk daftar akaun baharu.", "err"), 800);
+    loadMe();
+  }
+
+  function renderSetup() {
+    stopTimers();
+    app.innerHTML = `
+      <div class="auth">
+        <div class="logo">${I.fp}</div>
+        <h1>Sambung ke pelayan</h1>
+        <p class="lead">Masukkan maklumat projek Supabase syarikat anda. Ini hanya perlu dibuat sekali.</p>
+        <div class="card">
+          <label class="f">Project URL</label>
+          <input class="in" id="c-url" placeholder="https://xxxx.supabase.co" autocapitalize="off" autocorrect="off" />
+          <label class="f">Anon / Publishable key</label>
+          <input class="in" id="c-key" placeholder="eyJ... atau sb_publishable_..." autocapitalize="off" autocorrect="off" />
+          <button class="btn mt" id="c-save">Sambung</button>
+        </div>
+      </div>`;
+    $("#c-save").onclick = async () => {
+      const url = $("#c-url").value.trim().replace(/\/+$/, "");
+      const key = $("#c-key").value.trim();
+      if (!/^https:\/\/.+/.test(url) || key.length < 20) return toast("URL atau key tidak lengkap", "err");
+      const b = $("#c-save"); b.disabled = true; b.textContent = "Menyemak...";
+      try {
+        const r = await fetch(url + "/auth/v1/settings", { headers: { apikey: key } });
+        if (!r.ok) throw new Error("Key tidak sah (" + r.status + ")");
+        localStorage.setItem("srk_cfg", JSON.stringify({ SUPABASE_URL: url, SUPABASE_KEY: key }));
+        boot();
+      } catch (e) {
+        toast(e.message.includes("fetch") ? "Tak dapat sambung. Semak URL & internet." : e.message, "err");
+        b.disabled = false; b.textContent = "Sambung";
+      }
+    };
+  }
+
+  // ===================================================================
+  //  Log masuk / Daftar
+  // ===================================================================
+  function renderAuth(mode = "login") {
+    stopTimers();
+    app.innerHTML = `
+      <div class="auth">
+        <div class="logo">${I.fp}</div>
+        <h1>${APP_NAME}</h1>
+        <p class="lead">${IS_HR ? "Panel HR — urus kehadiran pekerja" : "Sistem kehadiran cap jari pekerja"}</p>
+        <div class="seg"><button data-m="login" class="${mode === "login" ? "on" : ""}">Log Masuk</button><button data-m="signup" class="${mode === "signup" ? "on" : ""}">Daftar</button></div>
+        <div class="card mt">
+          ${mode === "signup" ? (IS_HR ? `
+            <label class="f">Nama syarikat</label><input class="in" id="a-co" autocomplete="organization" placeholder="Cth: Kedai Runcit Maju Sdn Bhd" />
+            <label class="f">Nama anda</label><input class="in" id="a-name" autocomplete="name" />` : `
+            <label class="f">Kod jemputan syarikat</label>
+            <input class="in code-in" id="a-inv" maxlength="6" autocapitalize="characters" autocomplete="off" placeholder="Cth: RZB7K2" />
+            <div class="small" id="a-inv-msg" style="margin-top:6px;min-height:18px"></div>
+            <label class="f">Nama penuh</label><input class="in" id="a-name" autocomplete="name" />
+            <label class="f">No. pekerja (pilihan)</label><input class="in" id="a-no" autocapitalize="characters" />`) : ""}
+          <label class="f">E-mel</label><input class="in" id="a-email" type="email" autocomplete="email" autocapitalize="off" />
+          <label class="f">Kata laluan</label><input class="in" id="a-pass" type="password" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" />
+          <button class="btn mt" id="a-go">${mode === "signup" ? "Daftar Akaun" : "Log Masuk"}</button>
+          ${mode === "signup" && !IS_HR ? `<p class="small muted center" style="margin:12px 0 0">Minta kod jemputan daripada HR syarikat anda.</p>` : ""}
+          ${IS_HR ? `<p class="small muted center" style="margin:12px 0 0">${mode === "signup" ? "Satu akaun HR = satu syarikat. Selepas daftar, anda akan dapat kod jemputan untuk pekerja." : "Hanya akaun HR boleh log masuk di sini."}</p>` : ""}
+        </div>
+        ${!S.cfgFromFile ? `<button class="btn sm ghost" id="a-cfg" style="margin:8px auto 0;border:0">Tukar pelayan</button>` : ""}
+      </div>`;
+    $$(".seg button").forEach((b) => (b.onclick = () => renderAuth(b.dataset.m)));
+    // semak kod jemputan secara langsung
+    let invOk = null, invTimer;
+    if ($("#a-inv")) $("#a-inv").oninput = (e) => {
+      const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      e.target.value = v; invOk = null;
+      const msg = $("#a-inv-msg"); msg.textContent = ""; msg.style.color = "";
+      clearTimeout(invTimer);
+      if (v.length !== 6) return;
+      msg.textContent = "Menyemak..."; msg.style.color = "var(--muted)";
+      invTimer = setTimeout(async () => {
+        try {
+          const name = await S.sb.rpc("check_invite", { p_code: v });
+          if (name) { invOk = v; msg.innerHTML = `✓ Syarikat: <b>${esc(name)}</b>`; msg.style.color = "var(--ok)"; }
+          else { msg.textContent = "✗ Kod jemputan tidak sah"; msg.style.color = "var(--err)"; }
+        } catch (err) { msg.textContent = err.message; msg.style.color = "var(--err)"; }
+      }, 250);
+    };
+    if ($("#a-cfg")) $("#a-cfg").onclick = () => { localStorage.removeItem("srk_cfg"); renderSetup(); };
+    $("#a-go").onclick = async () => {
+      const email = $("#a-email").value.trim().toLowerCase();
+      const pass = $("#a-pass").value;
+      if (!email || !pass) return toast("Isi e-mel dan kata laluan", "err");
+      const b = $("#a-go"); b.disabled = true;
+      try {
+        if (mode === "signup") {
+          const name = $("#a-name").value.trim();
+          if (!name) { b.disabled = false; return toast("Isi nama penuh", "err"); }
+          let meta;
+          if (IS_HR) {
+            const co = $("#a-co").value.trim();
+            if (!co) { b.disabled = false; return toast("Isi nama syarikat", "err"); }
+            meta = { mode: "hr", name, company_name: co };
+          } else {
+            const code = $("#a-inv").value.trim().toUpperCase();
+            if (code.length !== 6) { b.disabled = false; return toast("Isi kod jemputan 6 aksara daripada HR", "err"); }
+            if (invOk !== code) {
+              const nm = await S.sb.rpc("check_invite", { p_code: code });
+              if (!nm) { b.disabled = false; return toast("Kod jemputan tidak sah. Minta kod terkini daripada HR.", "err"); }
+            }
+            meta = { mode: "staff", name, staff_no: $("#a-no").value.trim(), invite_code: code };
+          }
+          const r = await S.sb.signUp(email, pass, meta);
+          if (!r || !r.access_token) {
+            b.disabled = false;
+            return openModal(`<h2>Sahkan e-mel anda</h2><p class="muted">Kami telah hantar pautan pengesahan ke <b>${esc(email)}</b>. Klik pautan itu, kemudian kembali dan log masuk.</p><button class="btn mt" onclick="document.dispatchEvent(new Event('closemodal'))">Faham</button>`, () => renderAuth("login"));
+          }
+        } else {
+          await S.sb.signIn(email, pass);
+        }
+        loadMe();
+      } catch (e) {
+        toast(e.message, "err"); b.disabled = false;
+      }
+    };
+  }
+  document.addEventListener("closemodal", closeModal);
+
+  // ===================================================================
+  //  Muat profil
+  // ===================================================================
+  async function loadMe() {
+    stopTimers();
+    app.innerHTML = `<div class="auth"><div class="spin"></div></div>`;
+    try {
+      const uid = S.sb.user.id;
+      const me = await S.sb.select("profiles", `id=eq.${uid}&select=*`);
+      S.me = me[0];
+      if (!S.me) throw new Error("Profil tidak dijumpai. Pastikan setup.sql telah dijalankan.");
+      const co = await S.sb.select("companies", `id=eq.${S.me.company_id}&select=*`);
+      S.settings = co[0] || {};
+      if (!S.me.active) return renderBlocked("pending");
+      if (isLockedForMe()) return renderLocked();
+      unblackout();
+      watchLock();
+      if (canPunch) {
+        const r = await S.sb.rpc("bind_device", { p_device: deviceId() });
+        S.deviceStatus = r;
+        if (r === "mismatch") return renderBlocked("device");
+      }
+      if (IS_HR) {
+        if (S.me.role !== "admin") return renderBlocked("nothr");
+        go(S.tab || "today");
+      } else renderStaff();
+    } catch (e) {
+      if (e.status === 401 || /JWT|sesi/i.test(e.message)) { await S.sb.signOut(); return renderAuth(); }
+      app.innerHTML = `
+        <div class="auth center">
+          <div class="big-ico err">${I.x}</div>
+          <h1 style="font-size:20px">Tak dapat muat data</h1>
+          <p class="lead">${esc(e.message)}</p>
+          <button class="btn" id="r-retry">Cuba lagi</button>
+          <button class="btn ghost mt" id="r-out">Log keluar</button>
+        </div>`;
+      $("#r-retry").onclick = loadMe;
+      $("#r-out").onclick = logout;
+    }
+  }
+
+  function renderBlocked(kind) {
+    if (kind === "nothr") {
+      app.innerHTML = `
+        <div class="auth center">
+          <div class="big-ico">${I.lock}</div>
+          <h1 style="font-size:21px">Bukan akaun HR</h1>
+          <p class="lead">Akaun <b>${esc(S.me.email)}</b> ialah akaun pekerja. Sila guna app <b>ClockIn</b> untuk punch.</p>
+          <button class="btn" id="b-out">Log keluar</button>
+        </div>`;
+      $("#b-out").onclick = logout;
+      return;
+    }
+    const pending = kind === "pending";
+    app.innerHTML = `
+      <div class="auth center">
+        <div class="big-ico">${pending ? I.lock : I.phone}</div>
+        <h1 style="font-size:21px">${pending ? "Akaun tidak aktif" : "Telefon tidak dikenali"}</h1>
+        <p class="lead">${pending
+          ? `Hai ${esc(S.me.name)}, akaun anda telah dinyahaktifkan oleh HR. Hubungi HR syarikat anda.`
+          : "Akaun ini telah diikat pada telefon lain. Minta HR tekan <b>Reset telefon</b> pada akaun anda, kemudian tekan Semak semula."}</p>
+        <button class="btn" id="b-re">Semak semula</button>
+        <button class="btn ghost mt" id="b-out">Log keluar</button>
+      </div>`;
+    $("#b-re").onclick = loadMe;
+    $("#b-out").onclick = logout;
+  }
+
+  async function logout() {
+    stopTimers();
+    await S.sb.signOut();
+    S.me = null; S.tab = "today";
+    renderAuth();
+  }
+
+  // ===================================================================
+  //  Data bantu
+  // ===================================================================
+  async function fetchAttendance({ from, to, userId, limit = 5000 }) {
+    let q = `select=*,profiles(name,staff_no)&order=ts.asc&limit=${limit}`;
+    if (from) q += `&ts=gte.${encodeURIComponent(from.toISOString())}`;
+    if (to) q += `&ts=lt.${encodeURIComponent(to.toISOString())}`;
+    if (userId) q += `&user_id=eq.${userId}`;
+    return S.sb.select("attendance", q);
+  }
+
+  // Ringkasan harian: setiap (pekerja, hari) → masuk pertama, keluar terakhir, jam, lewat
+  function summarize(rows) {
+    const st = S.settings || {};
+    const ws = minutesOf(st.work_start || "09:00"), we = minutesOf(st.work_end || "18:00");
+    const map = new Map();
+    for (const r of rows) {
+      const d = new Date(r.ts);
+      const k = r.user_id + "|" + dateKey(d);
+      if (!map.has(k)) map.set(k, { user_id: r.user_id, date: dateKey(d), name: r.profiles?.name || "", staff_no: r.profiles?.staff_no || "", rows: [] });
+      map.get(k).rows.push(r);
+    }
+    const out = [];
+    for (const g of map.values()) {
+      g.rows.sort((a, b) => new Date(a.ts) - new Date(b.ts));
+      const ins = g.rows.filter((r) => r.type === "in"), outs = g.rows.filter((r) => r.type === "out");
+      g.in = ins[0] || null;
+      g.out = outs.length ? outs[outs.length - 1] : null;
+      if (g.out && g.in && new Date(g.out.ts) < new Date(g.in.ts)) g.out = null;
+      // jam kerja = jumlah pasangan masuk→keluar
+      let mins = 0, open = null, any = false;
+      for (const r of g.rows) {
+        if (r.type === "in" && !open) open = new Date(r.ts);
+        else if (r.type === "out" && open) { mins += (new Date(r.ts) - open) / 60000; open = null; any = true; }
+      }
+      g.openIn = open && g.date === dateKey(new Date()) ? open : null;   // sedang bekerja sekarang
+      g.grossDone = mins;
+      // rehat = pasangan keluar rehat → habis rehat (rehat yang belum tamat dikira hingga sekarang)
+      // setiap rehat dikira berasingan: had bermula dari saat tekan Mula Rehat
+      let brk = 0, bOpenRow = null;
+      g.breaks = [];
+      for (const r of g.rows) {
+        if (r.type === "break_out" && !bOpenRow) bOpenRow = r;
+        else if (r.type === "break_in" && bOpenRow) {
+          const m = (new Date(r.ts) - new Date(bOpenRow.ts)) / 60000;
+          g.breaks.push({ out: bOpenRow, in: r, min: m, over: Math.max(0, m - breakLimit()), reason: r.reason || "" });
+          brk += m; bOpenRow = null;
+        }
+      }
+      g.breakDone = brk;   // rehat yang sudah selesai
+      g.onBreak = !!bOpenRow && g.date === dateKey(new Date());
+      g.breakStart = g.onBreak ? new Date(bOpenRow.ts) : null;
+      if (g.onBreak) {
+        const m = (Date.now() - g.breakStart) / 60000;
+        g.breaks.push({ out: bOpenRow, in: null, min: m, over: Math.max(0, m - breakLimit()), reason: "", ongoing: true });
+        brk += m;
+      }
+      g.breakMin = g.breaks.length ? brk : null;
+      g.breakOver = Math.round(g.breaks.reduce((a, b) => a + b.over, 0));
+      g.breakReasons = g.breaks.filter((b) => b.reason).map((b) => b.reason);
+      g.breakOuts = g.rows.filter((r) => r.type === "break_out");
+      g.breakIns = g.rows.filter((r) => r.type === "break_in");
+      // jam kerja: termasuk rehat = masuk→keluar; tidak termasuk = tolak rehat
+      g.minutes = any ? Math.max(0, inclBreak() ? mins : mins - (brk && !g.onBreak ? brk : 0)) : null;
+      g.shortMin = g.otMin = null;
+      if (useDaily() && g.minutes != null && g.out) {
+        g.shortMin = Math.max(0, Math.round(dailyMin() - g.minutes));
+        g.otMin = Math.max(0, Math.round(g.minutes - dailyMin()));
+      }
+      g.lateMin = g.earlyMin = null;
+      if (useWH()) {
+        if (g.in) { const d = new Date(g.in.ts); g.lateMin = Math.max(0, d.getHours() * 60 + d.getMinutes() - ws); }
+        if (g.out) { const d = new Date(g.out.ts); g.earlyMin = Math.max(0, we - (d.getHours() * 60 + d.getMinutes())); }
+      }
+      out.push(g);
+    }
+    out.sort((a, b) => (a.date === b.date ? a.name.localeCompare(b.name) : a.date < b.date ? 1 : -1));
+    return out;
+  }
+
+  function statusBadges(g) {
+    const b = [];
+    if (!g.in) b.push(`<span class="badge b-err">Tiada mula kerja</span>`);
+    else if (!useWH()) b.push(`<span class="badge b-ok">Hadir</span>`);
+    else if (g.lateMin > 0) b.push(`<span class="badge b-warn">Lewat ${g.lateMin}m</span>`);
+    else b.push(`<span class="badge b-ok">Tepat masa</span>`);
+    if (g.out && g.earlyMin > 0) b.push(`<span class="badge b-warn">Balik awal ${g.earlyMin}m</span>`);
+    if (g.shortMin > 0) b.push(`<span class="badge b-warn">Kurang ${fmtDur(g.shortMin)}</span>`);
+    else if (g.otMin > 0) b.push(`<span class="badge b-brand">Lebih masa ${fmtDur(g.otMin)}</span>`);
+    else if (g.shortMin === 0) b.push(`<span class="badge b-ok">Cukup jam</span>`);
+    if (g.breakMin != null) {
+      const t = `${g.onBreak ? "Sedang rehat" : "Rehat"} ${fmtDur(g.breakMin)}`;
+      b.push(g.breakOver ? `<span class="badge b-err">${t} (lebih ${g.breakOver}m)</span>` : `<span class="badge ${g.onBreak ? "b-brand" : "b-mute"}">${t}</span>`);
+      if (g.breakReasons && g.breakReasons.length) b.push(`<span class="badge b-mute">📝 ada alasan</span>`);
+    }
+    return b.join(" ");
+  }
+
+  // ===================================================================
+  //  Skrin pekerja (punch)
+  // ===================================================================
+  function shell({ title, sub, body, tabs, right, back, hero }) {
+    app.innerHTML = `
+      <div class="screen">
+        <div class="topbar ${hero ? "hero" : ""}"><div class="row">
+          ${back ? `<button class="icon-btn" id="t-back" aria-label="Kembali"><svg viewBox="0 0 24 24" width="22" height="22" fill="#fff"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button>` : ""}
+          <div class="grow"><div class="co">${esc(sub)}</div><div class="who">${esc(title)}</div>${hero ? `<div class="hero-date">${esc(hero)}</div>` : ""}</div>
+          ${!IS_HR && S.me ? `<button class="icon-btn bell-btn" id="t-bell" aria-label="Notis">${I.bell}<span class="bell-dot hidden" id="bell-dot"></span></button>` : ""}
+          ${right || `<button class="icon-btn" id="t-out" aria-label="Log keluar">${I.out}</button>`}
+        </div></div>
+        ${IS_HR && S.settings && S.settings.app_locked ? `<div class="lockbar">🔒 App pekerja sedang <b>DISEKAT</b><button id="lb-open">Buka semula</button></div>` : ""}
+        <div class="content ${tabs ? "" : "no-tabs"}" id="content">${body}</div>
+        ${tabs || ""}
+      </div>`;
+    const o = $("#t-out");
+    if (o) o.onclick = () => confirmBox("Log keluar?", "Anda perlu log masuk semula untuk punch.", "Log keluar", logout);
+    if ($("#t-bell")) $("#t-bell").onclick = () => openNoticeList();
+    if ($("#lb-open")) $("#lb-open").onclick = () => unlockApp();
+    if ($("#t-back")) $("#t-back").onclick = back;
+  }
+
+  // ===================================================================
+  //  Notis (pekerja)
+  // ===================================================================
+  async function loadNotices() {
+    try {
+      const [list, reads] = await Promise.all([
+        S.sb.select("notices", "select=*&order=created_at.desc&limit=30"),
+        S.sb.select("notice_reads", `select=notice_id&user_id=eq.${S.me.id}`),
+      ]);
+      const done = new Set(reads.map((r) => r.notice_id));
+      S.notices = list.map((n) => ({ ...n, read: done.has(n.id) }));
+    } catch (_) { S.notices = S.notices || []; }
+    const unread = S.notices.filter((n) => !n.read).length;
+    const d = $("#bell-dot");
+    if (d) { d.textContent = unread > 9 ? "9+" : unread; d.classList.toggle("hidden", !unread); }
+    return S.notices;
+  }
+  async function markRead(ids) {
+    if (!ids.length) return;
+    try { await S.sb.insertIgnore("notice_reads", ids.map((id) => ({ notice_id: id })), "notice_id,user_id"); } catch (_) {}
+    (S.notices || []).forEach((n) => { if (ids.includes(n.id)) n.read = true; });
+    const unread = (S.notices || []).filter((n) => !n.read).length;
+    const d = $("#bell-dot"); if (d) { d.textContent = unread; d.classList.toggle("hidden", !unread); }
+  }
+  const noticeHtml = (n) => `
+    <div class="notice ${n.important ? "imp" : ""}">
+      <div class="flex between"><b>${esc(n.title)}</b>${n.important ? '<span class="badge b-err">Penting</span>' : ""}</div>
+      ${n.body ? `<div class="nb">${esc(n.body).replace(/\n/g, "<br>")}</div>` : ""}
+      <div class="small muted">${fmtDateShort(new Date(n.created_at))} · ${fmtTime(new Date(n.created_at))}</div>
+    </div>`;
+  // notis penting yang belum dibaca → popup satu demi satu
+  function popupImportant(after) {
+    const n = (S.notices || []).find((x) => x.important && !x.read);
+    if (!n || !$("#modal").classList.contains("hidden")) return after && after();
+    S.modalLocked = true;
+    openModal(`<div class="center"><div class="big-ico" style="background:var(--err-l)">${I.bell.replace("<svg", '<svg style="fill:var(--err)"')}</div>
+      <div class="small" style="color:var(--err);font-weight:800;letter-spacing:.05em">NOTIS PENTING DARIPADA HR</div></div>
+      ${noticeHtml(n)}<button class="btn mt" id="nt-ok">Faham</button>`, () => { S.modalLocked = false; });
+    $("#nt-ok").onclick = async () => { S.modalLocked = false; closeModal(); await markRead([n.id]); popupImportant(after); };
+  }
+  async function openNoticeList() {
+    openModal(`<h2>Notis daripada HR</h2><div id="nt-list"><div class="spin"></div></div><button class="btn ghost mt" id="nt-close">Tutup</button>`);
+    $("#nt-close").onclick = closeModal;
+    const list = await loadNotices();
+    const box = $("#nt-list"); if (!box) return;
+    box.innerHTML = list.length ? list.map((n) => `<div class="${n.read ? "" : "unread"}">${noticeHtml(n)}</div>`).join("") : `<div class="empty">Tiada notis.</div>`;
+    markRead(list.filter((n) => !n.read).map((n) => n.id));
+  }
+
+  // ===================================================================
+  //  Sekat app pekerja
+  // ===================================================================
+  function renderLocked() {
+    stopTimers();
+    syncMonitor("stop");
+    closeModal();
+    document.body.classList.add("blackout");
+    app.innerHTML = "";
+    if (isAndroid && window.AndroidBridge.setBarsColor) window.AndroidBridge.setBarsColor("#000000");
+    // semak setiap 15 saat — bila HR buka semula, app kembali seperti biasa
+    clearInterval(S.lockPoll);
+    S.lockPoll = setInterval(async () => {
+      try {
+        const co = await S.sb.select("companies", `id=eq.${S.me.company_id}&select=app_locked`);
+        if (co[0] && !co[0].app_locked) { unblackout(); loadMe(); }
+      } catch (_) {}
+    }, 15000);
+  }
+  function unblackout() {
+    clearInterval(S.lockPoll); S.lockPoll = null;
+    if (document.body.classList.contains("blackout")) {
+      document.body.classList.remove("blackout");
+      if (isAndroid && window.AndroidBridge.setBarsColor) window.AndroidBridge.setBarsColor("");
+    }
+  }
+  // app pekerja yang sedang dibuka: semak sekatan setiap 20 saat
+  function watchLock() {
+    clearInterval(S.lockWatch);
+    if (IS_HR) return;
+    S.lockWatch = setInterval(async () => {
+      if (!S.me || S.me.role === "admin" || document.body.classList.contains("blackout")) return;
+      try {
+        const co = await S.sb.select("companies", `id=eq.${S.me.company_id}&select=app_locked`);
+        if (co[0] && co[0].app_locked) { S.settings.app_locked = true; renderLocked(); }
+      } catch (_) {}
+    }, 20000);
+  }
+  const isLockedForMe = () => !IS_HR && S.settings && S.settings.app_locked && S.me && S.me.role !== "admin";
+
+  async function setLock(locked, message) {
+    const r = await guard(() => S.sb.update("companies", `id=eq.${S.me.company_id}`, { app_locked: locked, lock_message: locked ? message : null }));
+    S.settings = r[0] || Object.assign(S.settings, { app_locked: locked, lock_message: message });
+    toast(locked ? "Semua pekerja telah disekat" : "App pekerja dibuka semula", "ok");
+    go(S.tab);
+  }
+  function lockApp() {
+    openModal(`<div class="center"><div class="big-ico err">${I.lock}</div><h2>Sekat semua pekerja?</h2></div>
+      <div class="warnbox">
+        <b>⚠️ AMARAN</b>
+        <ul>
+          <li>App semua pekerja akan terus jadi <b>skrin hitam kosong</b>.</li>
+          <li>Pekerja <b>tidak boleh punch</b> — termasuk yang sedang bekerja atau berehat.</li>
+          <li>App kembali seperti biasa sebaik sahaja anda tekan <b>Buka semula</b>.</li>
+        </ul>
+      </div>
+      <div class="grid2 mt"><button class="btn ghost" id="lk-no">Batal</button><button class="btn" id="lk-yes" style="background:var(--err)">🔒 Ya, sekat</button></div>`);
+    $("#lk-no").onclick = closeModal;
+    $("#lk-yes").onclick = async () => { closeModal(); try { await setLock(true, null); } catch (_) {} };
+  }
+  function unlockApp() {
+    confirmBox("Buka semula app pekerja?", "Semua pekerja akan dapat membuka app dan punch seperti biasa.", "Buka semula", () => setLock(false, null).catch(() => {}));
+  }
+
+  function confirmBox(title, text, okLabel, onOk, danger) {
+    openModal(`<h2>${esc(title)}</h2><p class="muted">${text}</p>
+      <div class="grid2 mt"><button class="btn ghost" id="cf-no">Batal</button><button class="btn ${danger ? "danger" : ""}" id="cf-yes">${esc(okLabel)}</button></div>`);
+    $("#cf-no").onclick = closeModal;
+    $("#cf-yes").onclick = () => { closeModal(); onOk(); };
+  }
+
+  function renderStaff() {
+    stopTimers();
+    shell({ title: S.me.name || "Pekerja", sub: S.settings.company_name || APP_NAME, body: `<div id="punch-area"><div class="spin"></div></div>` });
+    renderPunchArea($("#punch-area"));
+    loadNotices().then(() => setTimeout(() => popupImportant(), 600));
+  }
+
+  async function renderPunchArea(el) {
+    clearInterval(S.clockTimer); S.clockTimer = null;
+    const now = new Date();
+    let rows = [];
+    try {
+      const [r, st] = await guard(() => Promise.all([
+        fetchAttendance({ from: addDays(startOfDay(now), -30), userId: S.me.id, limit: 500 }),
+        S.sb.select("companies", `id=eq.${S.me.company_id}&select=*`),   // sentiasa ambil tetapan terkini dari HR
+      ]));
+      rows = r;
+      if (st && st[0]) S.settings = st[0];
+      if (isLockedForMe()) return renderLocked();
+    } catch (_) { el.innerHTML = `<div class="empty">Tak dapat muat rekod. <br><br><button class="btn sm soft" id="pa-re">Cuba lagi</button></div>`; $("#pa-re").onclick = () => renderPunchArea(el); return; }
+    if (!rows) return;
+    const todayKey = dateKey(now);
+    const todays = rows.filter((r) => dateKey(new Date(r.ts)) === todayKey);
+    const last = todays[todays.length - 1];
+    // in → (break_out → break_in)* → out
+    const lt = last && last.type;
+    const next = !lt || lt === "out" ? "in" : lt === "break_out" ? "break_in" : "out";
+
+    const g = summarize(todays.map((r) => ({ ...r, profiles: { name: S.me.name } })))[0];
+    const st = S.settings;
+    const hasOffice = st.office_lat != null && st.office_lng != null;
+
+    // keadaan semasa
+    const state = !lt ? "idle" : lt === "out" ? "done" : lt === "break_out" ? "break" : "work";
+    const sinceTxt = (r) => (r ? fmtTime(new Date(r.ts)) : "");
+    const banner = {
+      idle: { c: "b-mute", ic: I.today, t: "Belum mula kerja", s: "Tekan Mula Kerja bila sampai di tempat kerja" },
+      work: { c: "b-ok", ic: I.fp, t: "Sedang bekerja", s: `Mula ${sinceTxt(g && (g.openIn ? { ts: g.openIn } : g.in))}` },
+      break: { c: "b-warn", ic: I.cup, t: "Sedang rehat", s: `Mula rehat ${sinceTxt(last)}` },
+      done: { c: "b-brand", ic: I.ok, t: "Kerja tamat hari ini", s: `Tamat kerja ${sinceTxt(last)} · terima kasih!` },
+    }[state];
+    const ICON = { in: "▶", out: "■", break_out: "☕", break_in: "↩" };
+    const timeline = todays.map((r, i) => {
+      let extra = "";
+      if (r.type === "break_in") {
+        const prev = todays.slice(0, i).reverse().find((x) => x.type === "break_out");
+        if (prev) {
+          const m = (new Date(r.ts) - new Date(prev.ts)) / 60000, over = m > breakLimit();
+          extra = `<span class="badge ${over ? "b-err" : "b-ok"}">${Math.round(m)} minit${over ? " · lebih " + Math.round(m - breakLimit()) + "m" : ""}</span>`;
+        }
+      }
+      return `<div class="tl-item tl-${r.type}"><span class="tl-dot">${ICON[r.type]}</span><b>${fmtTime(new Date(r.ts))}</b><span>${TYPE[r.type].done}</span>${extra}
+        ${r.reason ? `<div class="small" style="color:#7F1D1D;margin:2px 0 0 36px">📝 ${esc(r.reason)}</div>` : ""}</div>`;
+    }).join("");
+
+    el.innerHTML = `
+      <div class="card">
+        <div class="status ${banner.c}" id="st-box">${banner.ic}<div class="grow"><b>${banner.t}</b><div id="st-sub">${banner.s}</div></div>
+          ${state === "work" || state === "break" ? `<div class="st-count"><div class="l" id="st-cl"></div><div class="n" id="st-cn">--:--:--</div></div>` : ""}</div>
+        <div class="clock"><div class="t" id="clk">${fmtTime(now, true)}</div><div class="d">${fmtDate(now)}</div></div>
+        ${state === "work" ? `
+          <div class="act2">
+            <button class="act act-brk" id="act-brk">${I.cup}<b>Mula Rehat</b></button>
+            <button class="act act-out" id="act-out">${I.out}<b>Tamat Kerja</b></button>
+          </div>`
+        : `<div class="punch-wrap"><button class="punch ${state === "break" ? "brk" : ""}" id="punch-btn">${I.fp}<b>${state === "break" ? "Tamat Rehat" : "Mula Kerja"}</b></button></div>
+`}
+        ${state === "work" && monitorOn() ? `<p class="center small" style="margin:10px 0 0;color:var(--brand)">📍 Lokasi dipantau — keluar kawasan lebih ${awayMin()} minit perlu tunjuk sebab</p>` : ""}
+        <p class="center small muted" style="margin:10px 0 4px">
+          ${canPunch ? (state === "done" ? "Perlu sambung kerja? Tekan Mula Kerja semula" : (isWeb ? "Tekan butang, kemudian ambil gambar & sahkan lokasi" : "Tekan butang & imbas cap jari anda")) : "Punch hanya boleh dibuat dalam app Android"}
+          ${useWH() ? `· Waktu kerja ${esc((st.work_start || "09:00").slice(0, 5))}–${esc((st.work_end || "18:00").slice(0, 5))}` : ""}
+        </p>
+        ${todays.length ? `<div class="sec-title" style="margin:16px 0 8px">Garis masa hari ini</div><div class="timeline">${timeline}</div>` : ""}
+        <div class="grid2 mt">
+          <div class="metric"><div class="k">Jam bekerja</div><div class="v" id="m-work">0j 00m</div></div>
+          <div class="metric ${g && g.breakOver ? "bad" : ""}"><div class="k">Jumlah rehat${g && g.breakOver ? " · lebih had" : ""}</div><div class="v" id="m-brk">${g && g.breakMin != null ? fmtDur(g.breakMin) : "0j 00m"}</div></div>
+        </div>
+        ${useDaily() ? `<div class="mt"><div class="flex between small"><b>Sasaran ${fmtDur(dailyMin())}</b><span id="wk-txt"></span></div>
+          <div class="bar"><div id="wk-bar"></div></div>
+          <div class="small muted" style="margin-top:4px">${inclBreak() ? "Termasuk rehat" : "Tidak termasuk rehat"}</div></div>` : ""}
+      </div>
+      <div class="card" id="loc-card">
+        ${hasOffice ? `
+          <div class="flex between">
+            <div class="flex">${I.pin.replace("<svg", '<svg width="22" height="22" fill="var(--brand)"')}<div><b>Lokasi pejabat</b><div class="small muted">Radius dibenarkan: ${st.radius_m} m</div></div></div>
+            <button class="btn sm soft" id="loc-chk">Semak</button>
+          </div>
+          <div id="loc-res" class="small muted" style="margin-top:10px">Tekan Semak untuk lihat jarak anda dari pejabat.</div>`
+        : `<div class="small muted center">⚠️ Lokasi pejabat belum ditetapkan oleh HR — punch dibenarkan dari mana-mana.</div>`}
+      </div>
+      <div class="sec-title">Sejarah 30 hari</div>
+      <div id="hist"></div>`;
+
+    const setCount = (label, val, cls) => {
+      const l = $("#st-cl"), n = $("#st-cn"), box = $("#st-box");
+      if (!l || !n) return;
+      l.textContent = label; n.textContent = val;
+      if (cls && box) box.className = "status " + cls;
+    };
+    const tickBreak = () => {
+      if (state !== "break" || !g || !g.breakStart) return;
+      const left = breakLimit() * 60 - (Date.now() - g.breakStart) / 1000;
+      if (left > 300) setCount("Baki masa rehat", hms(left), "b-warn");
+      else if (left > 0) setCount("⏰ Hampir tamat", hms(left), "b-warn pulse");
+      else setCount("LEWAT — tekan Tamat Rehat", "+" + hms(-left), "b-err pulse");
+    };
+    const tickWork = () => {
+      let m = g ? g.grossDone : 0;
+      if (g && g.openIn) m += (Date.now() - g.openIn) / 60000;
+      if (g && !inclBreak()) m -= g.breakDone + (g.onBreak ? (Date.now() - g.breakStart) / 60000 : 0);
+      m = Math.max(0, m);
+      const mw = $("#m-work"); if (mw) mw.textContent = fmtDur(m);
+      if (state === "work") {
+        if (useDaily()) {
+          const left = (dailyMin() - m) * 60;
+          if (left > 0) setCount("Baki masa kerja", hms(left), "b-ok");
+          else setCount("✓ Cukup jam · lebih masa", "+" + hms(-left), "b-brand");
+        } else setCount("Masa bekerja", hms(m * 60), "b-ok");
+      }
+      const mb = $("#m-brk"); if (mb && g && g.onBreak) mb.textContent = fmtDur(g.breakDone + (Date.now() - g.breakStart) / 60000);
+      const tx = $("#wk-txt"), bar = $("#wk-bar");
+      if (!tx || !bar) return;
+      const pct = Math.min(100, (m / dailyMin()) * 100);
+      bar.style.width = pct + "%";
+      bar.className = m >= dailyMin() ? "done" : "";
+      tx.innerHTML = m >= dailyMin() ? `<b style="color:var(--ok)">${fmtDur(m)} ✓</b>` : `${fmtDur(m)} · baki ${fmtDur(dailyMin() - m)}`;
+    };
+    tickWork();
+    tickBreak();
+    if (g && g.onBreak) scheduleBreakReminders(g.breakStart.getTime()); else S.breakStartedAt = null;
+    syncMonitor(state);
+    if (pendingAway().length) setTimeout(() => askAwayReasons(reload), 300);
+    clearInterval(S.clockTimer);   // hentikan pemasa skrin lama supaya tidak bertindih
+    S.clockTimer = setInterval(() => { const c = $("#clk"); if (c) c.textContent = fmtTime(new Date(), true); tickBreak(); tickWork(); }, 1000);
+    const need = () => { if (!canPunch) { toast("Sila guna app Android untuk punch", "err"); return false; } return true; };
+    const reload = () => renderPunchArea(el);
+    if ($("#act-brk")) $("#act-brk").onclick = () => {
+      if (!need()) return;
+      if (isAndroid && window.AndroidBridge.requestNotifications) window.AndroidBridge.requestNotifications();
+      punchFlow("break_out", reload);
+    };
+    if ($("#act-out")) $("#act-out").onclick = () => {
+      if (!need()) return;
+      const worked = $("#m-work") ? $("#m-work").textContent : "";
+      confirmBox("Tamat kerja sekarang?", `Anda akan direkod <b>tamat kerja</b> pada ${fmtTime(new Date())}.<br>Jam bekerja hari ini: <b>${worked}</b>.<br><br>Jika anda hanya mahu berehat, tekan <b>Mula Rehat</b>.`,
+        "Ya, tamat kerja", () => punchFlow("out", reload), true);
+    };
+    const chk = $("#loc-chk");
+    const checkLoc = () => {
+      const res = $("#loc-res");
+      if (!res || !navigator.geolocation) return;
+      res.innerHTML = "Mengesan lokasi...";
+      navigator.geolocation.getCurrentPosition((p) => {
+        const d = distance(st.office_lat, st.office_lng, p.coords.latitude, p.coords.longitude);
+        const ok = d <= st.radius_m;
+        if (!$("#loc-res")) return;
+        $("#loc-res").innerHTML = `<span class="badge ${ok ? "b-ok" : "b-err"}">${ok ? "Dalam kawasan" : "Luar kawasan"}</span>
+          Anda <b>${Math.round(d)} m</b> dari pejabat · GPS ±${Math.round(p.coords.accuracy)} m`;
+      }, (e) => { if ($("#loc-res")) $("#loc-res").textContent = e.code === 1 ? "Kebenaran lokasi ditolak." : "Lokasi tidak dapat dikesan. Hidupkan GPS."; },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    };
+    if (chk) { chk.onclick = checkLoc; if (canPunch) checkLoc(); }
+    if ($("#punch-btn")) $("#punch-btn").onclick = () => { if (need()) punchFlow(next, reload); };
+
+    const days = summarize(rows.map((r) => ({ ...r, profiles: { name: S.me.name } })));
+    $("#hist").innerHTML = days.length
+      ? `<div class="list">${days.map((d) => `
+          <div class="item">
+            <div class="grow"><div class="t1">${fmtDateShort(parseKey(d.date))}</div><div class="t2">${statusBadges(d)}</div></div>
+            <div class="times"><b>${d.in ? fmtTime(new Date(d.in.ts)) : "--:--"}</b> → <b>${d.out ? fmtTime(new Date(d.out.ts)) : "--:--"}</b><div class="muted">${fmtDur(d.minutes)} kerja</div></div>
+          </div>`).join("")}</div>`
+      : `<div class="list"><div class="empty">Belum ada rekod.</div></div>`;
+  }
+
+  // ===================================================================
+  //  Aliran punch: cap jari → GPS → selfie → hantar
+  // ===================================================================
+  function syncMonitor(state) {
+    if (!isAndroid || !window.AndroidBridge.startMonitor) return;
+    const st = S.settings;
+    if (monitorOn() && state === "work") window.AndroidBridge.startMonitor(st.office_lat, st.office_lng, st.radius_m, awayMin());
+    else window.AndroidBridge.stopMonitor();
+  }
+  function pendingAway() {
+    if (!isAndroid || !window.AndroidBridge.getAwayEvents) return [];
+    try { return JSON.parse(window.AndroidBridge.getAwayEvents()) || []; } catch (_) { return []; }
+  }
+  // Paksa pekerja tulis sebab bagi setiap peristiwa luar kawasan
+  function askAwayReasons(onDone) {
+    const list = pendingAway();
+    if (!list.length) return onDone && onDone();
+    const ev = list[0];
+    const start = new Date(ev.start), end = ev.end ? new Date(ev.end) : null;
+    const mins = Math.max(1, Math.round(((end || new Date()) - start) / 60000));
+    S.modalLocked = true;
+    openModal(`<div class="center"><div class="big-ico err">${I.pin}</div>
+        <h2>Anda keluar dari kawasan kerja</h2>
+        <p class="muted" style="margin:6px 0 0">${fmtDateShort(start)} · <b>${fmtTime(start)} → ${end ? fmtTime(end) : "sekarang"}</b> (${mins} minit)<br>
+        Sejauh <b>${ev.maxd} m</b> dari pejabat (had ${S.settings.radius_m} m)</p></div>
+      ${list.length > 1 ? `<p class="small center" style="color:var(--err);margin:8px 0 0">${list.length} peristiwa perlu dijelaskan</p>` : ""}
+      <label class="f">Sebab keluar dari kawasan kerja</label>
+      <textarea class="in" id="aw-why" rows="4" style="resize:none" placeholder="Cth: Hantar barang kepada pelanggan, beli bekalan pejabat..."></textarea>
+      <button class="btn mt" id="aw-go">Hantar sebab</button>
+      <p class="small muted center" style="margin:10px 0 0">Sebab wajib diisi sebelum anda boleh punch.</p>`, () => { S.modalLocked = false; });
+    $("#aw-go").onclick = async () => {
+      const v = $("#aw-why").value.trim();
+      if (v.length < 5) return toast("Sila tulis sebab yang jelas (sekurang-kurangnya 5 aksara)", "err");
+      const b = $("#aw-go"); b.disabled = true; b.textContent = "Menghantar...";
+      try {
+        await S.sb.insert("away_events", {
+          start_ts: start.toISOString(), end_ts: end ? end.toISOString() : null, minutes: mins,
+          max_distance_m: ev.maxd, lat: ev.lat ?? null, lng: ev.lng ?? null, reason: v,
+        });
+        window.AndroidBridge.removeAwayEvent(ev.start);
+        S.modalLocked = false; closeModal();
+        toast("Sebab dihantar kepada HR", "ok");
+        askAwayReasons(onDone);
+      } catch (e) {
+        b.disabled = false; b.textContent = "Hantar sebab";
+        toast(e.message, "err");
+      }
+    };
+  }
+
+  function scheduleBreakReminders(startMs) {
+    S.breakStartedAt = startMs;
+    if (!isAndroid || !window.AndroidBridge.scheduleReminder) return;
+    const end = startMs + breakLimit() * 60000;
+    window.AndroidBridge.scheduleReminder(1, end - 5 * 60000, "⏰ Rehat tamat 5 minit lagi",
+      `Masa rehat anda tamat pada ${fmtTime(new Date(end))}. Bersedia untuk tekan Tamat Rehat.`);
+    window.AndroidBridge.scheduleReminder(2, end, "Masa rehat sudah tamat",
+      `Sila tekan Tamat Rehat sekarang. Lewat lebih ${breakGrace()} minit perlu tunjuk sebab.`);
+  }
+  function cancelBreakReminders() {
+    S.breakStartedAt = null;
+    if (!isAndroid || !window.AndroidBridge.cancelReminder) return;
+    window.AndroidBridge.cancelReminder(1); window.AndroidBridge.cancelReminder(2);
+  }
+
+  function punchFlow(type, done) {
+    if (pendingAway().length) return askAwayReasons(() => punchFlow(type, done));
+    const st = S.settings;
+    const ctx = { type };
+    // Habis rehat lewat > had + tempoh ihsan → wajib alasan
+    let needReason = false;
+    if (type === "break_in" && S.breakStartedAt) {
+      const lateMin = (Date.now() - S.breakStartedAt) / 60000 - breakLimit();
+      needReason = lateMin > breakGrace();
+      ctx.lateMin = Math.round(lateMin);
+    }
+    // Cara pengesahan: cap jari → kunci skrin (PIN/corak/wajah) → tiada (wajib gambar)
+    const allowAlt = st.allow_no_fingerprint !== false;
+    let verify = "fingerprint";
+    if (isAndroid) {
+      const bs = window.AndroidBridge.biometricStatus();
+      if (bs !== "ok" && allowAlt) {
+        const cs = window.AndroidBridge.credentialStatus ? window.AndroidBridge.credentialStatus() : "none";
+        verify = cs === "ok" ? "pin" : "none";
+      } else if (bs !== "ok") verify = "blocked:" + bs;
+    } else if (isWeb) verify = allowAlt ? "none" : "blocked:web";
+    ctx.verify = verify;
+    const needCam = st.require_selfie !== false || verify === "none";
+    const steps = (needReason ? ["why"] : []).concat(["fp", "gps"]).concat(needCam ? ["cam"] : []).concat(["send"]);
+    const label = TYPE[type].label;
+    S.modalLocked = true;
+
+    const frame = (i, inner) => `
+      <div class="flex between"><h2>${label}</h2><button class="icon-btn" style="background:#F1F5F9;color:#334155" id="pf-x">${I.x.replace("<svg", '<svg width="20" height="20" fill="#334155"')}</button></div>
+      <div class="steps">${steps.map((_, j) => `<div class="${j < i ? "done" : j === i ? "on" : ""}"></div>`).join("")}</div>
+      ${inner}`;
+    const show = (i, inner) => {
+      openModal(frame(i, inner), () => { S.modalLocked = false; });
+      $("#pf-x").onclick = () => { S.modalLocked = false; closeModal(); };
+    };
+    const fail = (i, title, msg, retry, extra) => {
+      show(i, `<div class="center"><div class="big-ico err">${I.x}</div><h3 style="margin:0 0 6px">${esc(title)}</h3><p class="muted">${msg}</p></div>
+        ${extra || ""}<button class="btn mt" id="pf-retry">Cuba lagi</button>`);
+      $("#pf-retry").onclick = retry;
+    };
+
+    // --- 1. Cap jari ---
+    function stepFp() {
+      const i = steps.indexOf("fp");
+      if (verify === "blocked:none_enrolled") {
+        fail(i, "Cap jari belum didaftar", "Daftarkan cap jari anda dalam Tetapan telefon dahulu, kemudian cuba lagi.", stepFp,
+          `<button class="btn soft mt" id="pf-set">Buka Tetapan</button>`);
+        $("#pf-set").onclick = () => window.AndroidBridge.openFingerprintSettings();
+        return;
+      }
+      if (verify === "blocked:web")
+        return fail(i, "Cap jari diperlukan", "Syarikat anda mewajibkan cap jari. Sila punch guna app ClockIn di telefon Android.", stepFp);
+      if (verify.startsWith("blocked"))
+        return fail(i, "Cap jari diperlukan", "Syarikat anda mewajibkan cap jari, tetapi telefon ini tiada sensor cap jari. Hubungi HR.", stepFp);
+      if (verify === "none") {
+        // tiada cap jari & tiada kunci skrin — teruskan, gambar wajib
+        show(i, `<div class="center"><div class="big-ico" style="background:var(--warn-l)">${I.lock.replace("<svg", '<svg style="fill:var(--warn)"')}</div>
+          <h3 style="margin:0 0 6px">${isWeb ? "Punch melalui web" : "Telefon tanpa cap jari"}</h3>
+          <p class="muted">${isWeb ? "Versi web tidak boleh imbas cap jari." : "Telefon ini tiada cap jari atau kunci skrin."} Anda perlu <b>ambil gambar</b> sebagai pengesahan. HR akan nampak rekod ini.</p></div>
+          <button class="btn mt" id="pf-fp">Teruskan</button>
+          ${isWeb ? "" : '<button class="btn soft mt" id="pf-set">Tetapkan kunci skrin telefon</button>'}`);
+        $("#pf-fp").onclick = () => { ctx.bioAt = new Date(); stepGps(); };
+        if ($("#pf-set")) $("#pf-set").onclick = () => window.AndroidBridge.openFingerprintSettings();
+        return;
+      }
+      const isPin = verify === "pin";
+      show(i, `<div class="center"><div class="big-ico">${isPin ? I.lock : I.fp}</div><h3 style="margin:0 0 6px">${isPin ? "Sahkan dengan kunci skrin" : "Imbas cap jari"}</h3>
+        <p class="muted">${isPin ? "Masukkan PIN, corak atau kata laluan telefon anda (atau imbas wajah)." : "Letakkan jari anda pada sensor telefon."}</p></div>
+        <button class="btn mt" id="pf-fp">${isPin ? "Sahkan sekarang" : "Imbas sekarang"}</button>`);
+      const go = () => {
+        window.__bioResult = (ok, msg) => {
+          window.__bioResult = null;
+          if (ok) { ctx.bioAt = new Date(); if (msg === "pin" || msg === "fingerprint") ctx.verify = msg; stepGps(); }
+          else fail(i, isPin ? "Tidak disahkan" : "Cap jari tidak disahkan", esc(msg || "Dibatalkan"), stepFp);
+        };
+        if (isAndroid) {
+          if (isPin && window.AndroidBridge.authenticateWith) window.AndroidBridge.authenticateWith(label, S.me.name || "", true);
+          else window.AndroidBridge.authenticate(label, S.me.name || "");
+        }
+        else setTimeout(() => window.__bioResult(confirm("[MOD UJIAN] Anggap cap jari berjaya?"), "fingerprint"), 50);
+      };
+      $("#pf-fp").onclick = go;
+      go();
+    }
+
+    // --- 2. Lokasi ---
+    function stepGps() {
+      const i = steps.indexOf("gps");
+      show(i, `<div class="center"><div class="big-ico">${I.pin}</div><h3 style="margin:0 0 6px">Mendapatkan lokasi...</h3>
+        <p class="muted">Pastikan GPS/Lokasi telefon dihidupkan.</p><div class="spin"></div></div>`);
+      if (!navigator.geolocation) return fail(i, "Lokasi tidak disokong", "Peranti ini tidak menyokong GPS.", stepGps);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+          ctx.lat = lat; ctx.lng = lng; ctx.acc = accuracy;
+          if (st.office_lat != null && st.office_lng != null) {
+            const d = distance(st.office_lat, st.office_lng, lat, lng);
+            ctx.dist = d;
+            if (d > st.radius_m) {
+              return fail(i, "Di luar kawasan pejabat",
+                `Anda berada <b>${Math.round(d)} m</b> dari pejabat. Had dibenarkan ialah ${st.radius_m} m.<br><span class="small">Ketepatan GPS: ±${Math.round(accuracy)} m. Cuba ke kawasan lapang atau tunggu GPS stabil.</span>`,
+                stepGps);
+            }
+          }
+          if (steps.includes("cam")) stepCam(); else stepSend();
+        },
+        (err) => {
+          const denied = err.code === 1;
+          fail(i, denied ? "Kebenaran lokasi ditolak" : "Lokasi tidak dapat dikesan",
+            denied ? "Benarkan akses Lokasi untuk app ini dalam Tetapan." : "Hidupkan GPS dan cuba di kawasan lapang.",
+            stepGps, denied && isAndroid ? `<button class="btn soft mt" id="pf-set">Buka Tetapan App</button>` : "");
+          if ($("#pf-set")) $("#pf-set").onclick = () => window.AndroidBridge.openAppSettings();
+        },
+        { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 }
+      );
+    }
+
+    // --- 3. Gambar (kamera depan / belakang) ---
+    async function stepCam() {
+      const i = steps.indexOf("cam");
+      const front = (S.camFacing || "user") === "user";
+      show(i, `<h3 style="margin:0 0 10px">Ambil gambar</h3>
+        <div class="cam ${front ? "" : "back"}"><video id="pf-v" playsinline autoplay muted></video>${front ? '<div class="oval"></div>' : ""}
+          <button class="cam-flip" id="pf-flip">🔄 ${front ? "Kamera belakang" : "Kamera depan"}</button></div>
+        <button class="btn mt" id="pf-snap">${I.cam.replace("<svg", '<svg width="20" height="20" fill="#fff"')} Ambil gambar</button>`);
+      $("#pf-flip").onclick = () => { stopCamera(); S.camFacing = front ? "environment" : "user"; stepCam(); };
+      try {
+        S.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: S.camFacing || "user", width: { ideal: 720 }, height: { ideal: 960 } }, audio: false });
+        $("#pf-v").srcObject = S.stream;
+      } catch (e) {
+        stopCamera();
+        const denied = /NotAllowed|Permission/i.test(e.name + e.message);
+        fail(i, "Kamera tidak dapat dibuka", denied ? "Benarkan akses Kamera untuk app ini dalam Tetapan." : esc(e.message), stepCam,
+          denied && isAndroid ? `<button class="btn soft mt" id="pf-set">Buka Tetapan App</button>` : "");
+        if ($("#pf-set")) $("#pf-set").onclick = () => window.AndroidBridge.openAppSettings();
+        return;
+      }
+      $("#pf-snap").onclick = async () => {
+        const v = $("#pf-v");
+        if (!v.videoWidth) return toast("Kamera belum sedia", "err");
+        ctx.photo = await captureSelfie(v, type, front);
+        stopCamera();
+        show(i, `<h3 style="margin:0 0 10px">Semak gambar</h3>
+          <img class="selfie-full" src="${URL.createObjectURL(ctx.photo)}" />
+          <div class="grid2 mt"><button class="btn ghost" id="pf-again">Ambil semula</button><button class="btn" id="pf-use">Hantar</button></div>`);
+        $("#pf-again").onclick = stepCam;
+        $("#pf-use").onclick = stepSend;
+      };
+    }
+
+    // --- 4. Hantar ---
+    async function stepSend() {
+      const i = steps.indexOf("send");
+      show(i, `<div class="center"><div class="spin"></div><h3 style="margin:0 0 6px">Merekod kehadiran...</h3><p class="muted">Jangan tutup app.</p></div>`);
+      try {
+        let path = null;
+        if (ctx.photo) {
+          const n = new Date();
+          path = `${S.me.id}/${dateKey(n)}/${n.getTime()}_${type}.jpg`;
+          await S.sb.upload("selfies", path, ctx.photo, "image/jpeg");
+        }
+        const res = await S.sb.insert("attendance", {
+          type, lat: ctx.lat ?? null, lng: ctx.lng ?? null, accuracy_m: ctx.acc ?? null,
+          selfie_path: path, device_id: deviceId(), verify: ctx.verify || "fingerprint",
+          ...(ctx.reason ? { reason: ctx.reason } : {}),
+        });
+        if (type === "break_out") scheduleBreakReminders(new Date(res[0].ts).getTime());
+        if (type === "break_in" || type === "out") cancelBreakReminders();
+        syncMonitor(type === "in" || type === "break_in" ? "work" : "stop");
+        const row = res[0];
+        const t = new Date(row.ts);
+        let note = "";
+        if (type === "in" && useWH()) {
+          const late = t.getHours() * 60 + t.getMinutes() - minutesOf(st.work_start);
+          note = late > 0 ? `<span class="badge b-warn">Lewat ${late} minit</span>` : `<span class="badge b-ok">Tepat masa</span>`;
+        }
+        show(steps.length, `<div class="center"><div class="big-ico ok">${I.ok}</div>
+          <h3 style="margin:0 0 4px">${TYPE[type].done} direkod</h3>
+          <div style="font-size:38px;font-weight:800">${fmtTime(t, true)}</div>
+          <p class="muted" style="margin:4px 0 8px">${fmtDate(t)}${row.distance_m != null ? ` · ${Math.round(row.distance_m)} m dari pejabat` : ""}</p>${note}</div>
+          <button class="btn mt" id="pf-done">Selesai</button>`);
+        $("#pf-x").remove();
+        $("#pf-done").onclick = () => { S.modalLocked = false; closeModal(); done && done(); };
+      } catch (e) {
+        if (e.status === 401) { S.modalLocked = false; closeModal(); await S.sb.signOut(); return renderAuth(); }
+        fail(i, "Gagal merekod", esc(e.message), stepSend);
+      }
+    }
+
+    // --- 0. Alasan lewat balik rehat ---
+    function stepWhy() {
+      const i = steps.indexOf("why");
+      show(i, `<div class="center"><div class="big-ico err">${I.lock}</div>
+        <h3 style="margin:0 0 6px">Anda lewat ${ctx.lateMin} minit</h3>
+        <p class="muted" style="margin:0">Had rehat ${breakLimit()} minit. Sila nyatakan sebab anda lewat (tunjuk sebab).</p></div>
+        <label class="f">Alasan</label>
+        <textarea class="in" id="pf-why" rows="4" style="resize:none" placeholder="Cth: Kereta rosak, ke klinik, urusan bank...">${esc(ctx.reason || "")}</textarea>
+        <button class="btn mt" id="pf-why-go">Teruskan</button>`);
+      $("#pf-why-go").onclick = () => {
+        const v = $("#pf-why").value.trim();
+        if (v.length < 5) return toast("Sila tulis alasan yang jelas (sekurang-kurangnya 5 aksara)", "err");
+        ctx.reason = v;
+        stepFp();
+      };
+    }
+
+    if (needReason) stepWhy(); else stepFp();
+  }
+
+  function stopCamera() {
+    if (S.stream) { S.stream.getTracks().forEach((t) => t.stop()); S.stream = null; }
+  }
+
+  function captureSelfie(video, type, mirror) {
+    const W = 480, H = Math.round((W * 4) / 3);   // saiz kecil supaya jimat storan (~35 KB)
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const g = c.getContext("2d");
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const scale = Math.max(W / vw, H / vh);
+    const dw = vw * scale, dh = vh * scale;
+    g.save(); if (mirror) { g.translate(W, 0); g.scale(-1, 1); }   // kamera depan: cermin seperti di skrin
+    g.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    g.restore();
+    // tera air: nama, jenis, masa
+    const n = new Date();
+    g.fillStyle = "rgba(0,0,0,.55)"; g.fillRect(0, H - 92, W, 92);
+    g.fillStyle = "#fff"; g.font = "bold 26px sans-serif";
+    g.fillText(`${TYPE[type].short} · ${fmtTime(n, true)}`, 18, H - 54);
+    g.font = "20px sans-serif";
+    g.fillText(`${(S.me.name || "").slice(0, 32)} · ${fmtDateShort(n)} ${n.getFullYear()}`, 18, H - 22);
+    return new Promise((res) => c.toBlob((b) => res(b), "image/jpeg", 0.62));
+  }
+
+  // ===================================================================
+  //  Admin
+  // ===================================================================
+  // Navigasi HR: 4 tab harian + halaman dalam "Lagi"
+  const TABS = [
+    ["today", "Utama", I.today],
+    ["staff", "Pekerja", I.users],
+    ["records", "Laporan", I.list],
+    ["more", "Lagi", '<svg viewBox="0 0 24 24"><path d="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>'],
+  ];
+  const SUBPAGES = { breaks: "Amaran", notices: "Notis kepada Pekerja", settings: "Tetapan" };
+
+  function greet() {
+    const h = new Date().getHours();
+    return h < 12 ? "Selamat pagi" : h < 15 ? "Selamat tengah hari" : h < 19 ? "Selamat petang" : "Selamat malam";
+  }
+
+  // Sejarah navigasi: tab bawah → Back ke Utama; halaman dalam → Back ke halaman sebelumnya
+  S.stack = [];
+  function navTab(tab) {
+    if (tab === S.tab) return;
+    S.stack = tab === "today" ? [] : ["today"];
+    go(tab);
+  }
+  function navPush(tab) {
+    if (tab === S.tab) return;
+    S.stack.push(S.tab);
+    go(tab);
+  }
+  function navBack() {
+    if (!S.stack.length) return false;
+    go(S.stack.pop());
+    return true;
+  }
+
+  function go(tab) {
+    stopTimers();
+    clearInterval(S.dashTimer); S.dashTimer = null;
+    S.tab = tab;
+    const isSub = !!SUBPAGES[tab];
+    const active = isSub ? "more" : tab;
+    const tabs = `<nav class="tabs">${TABS.map(([k, l, ic]) => `<button data-t="${k}" class="${k === active ? "on" : ""}">${ic}<span>${l}</span>${k === "more" ? '<span class="tab-dot hidden" id="more-dot"></span>' : ""}</button>`).join("")}</nav>`;
+    const co = S.settings.company_name || APP_NAME;
+    const titles = { today: `${greet()}, ${(S.me.name || "").split(" ")[0]}`, staff: "Pekerja", records: "Laporan", more: "Lagi", ...SUBPAGES };
+    shell({
+      title: titles[tab], sub: co, body: `<div class="spin"></div>`, tabs,
+      hero: tab === "today" ? fmtDate(new Date()) : "",
+      back: isSub ? () => navBack() || go("more") : null,
+      right: tab === "today" ? `<button class="icon-btn" id="t-refresh" aria-label="Muat semula">${I.refresh}</button>` : `<span></span>`,
+    });
+    $$(".tabs button").forEach((b) => (b.onclick = () => navTab(b.dataset.t)));
+    if ($("#t-refresh")) $("#t-refresh").onclick = () => { const b = $("#t-refresh"); b.classList.add("spinning"); adminToday($("#content"), true).finally(() => b.classList.remove("spinning")); };
+    const c = $("#content");
+    ({ today: adminToday, staff: adminStaff, records: adminRecords, more: adminMore, breaks: adminBreaks, notices: adminNotices, settings: adminSettings })[tab](c);
+  }
+
+  async function updatePendingDot() {
+    try {
+      const p = await S.sb.select("profiles", "active=eq.false&select=id");
+      const d = $("#pend-dot");
+      if (d && p.length) { d.textContent = p.length; d.classList.remove("hidden"); }
+    } catch (_) {}
+  }
+
+  // ---------- Hari Ini ----------
+  async function adminToday(el, quiet) {
+    const today = startOfDay(new Date());
+    // muat semula sendiri setiap 30 saat selagi page Utama dibuka
+    if (!S.dashTimer) S.dashTimer = setInterval(() => {
+      if (S.tab === "today" && $("#modal").classList.contains("hidden") && $("#content")) adminToday($("#content"), true);
+    }, 30000);
+    const res = await guard(() => Promise.all([
+      S.sb.select("profiles", "active=eq.true&select=*&order=name.asc"),
+      fetchAttendance({ from: today, to: addDays(today, 1) }),
+      fetchAway(today, addDays(today, 1)).catch(() => []),
+    ])).catch(() => null);
+    if (!res) { if (!quiet) el.innerHTML = `<div class="empty">Gagal memuat. Tekan ↻ untuk cuba lagi.</div>`; return; }
+    if (S.tab !== "today" || !el.isConnected) return;
+    const [peopleAll, rows, away] = res;
+    const people = peopleAll.filter((p) => p.role !== "admin" || rows.some((r) => r.user_id === p.id));
+    const sum = summarize(rows);
+    const byUser = new Map(sum.map((g) => [g.user_id, g]));
+    const total = people.length;
+    const present = people.filter((p) => byUser.get(p.id)?.in).length;
+    const working = sum.filter((g) => g.openIn && !g.onBreak).length;
+    const onBreak = sum.filter((g) => g.onBreak).length;
+    const done = sum.filter((g) => g.out && !g.openIn && !g.onBreak).length;
+    const absent = total - present;
+    const overBreak = sum.filter((g) => g.breakOver).length;
+    const awayN = (away || []).length;
+    const pct = total ? present / total : 0;
+    const R = 46, C = 2 * Math.PI * R;
+
+    const statusOf = (p) => {
+      const g = byUser.get(p.id);
+      if (!g || !g.in) return { k: "absent", t: "Belum hadir", tm: "" };
+      if (g.onBreak) return { k: g.breakOver ? "over" : "break", t: `Rehat ${fmtDur((Date.now() - g.breakStart) / 60000)}`, tm: fmtTime(g.breakStart) };
+      if (g.openIn) return { k: "work", t: `Bekerja sejak ${fmtTime(g.openIn)}`, tm: fmtTime(new Date(g.in.ts)) };
+      return { k: "done", t: `Tamat ${g.out ? fmtTime(new Date(g.out.ts)) : ""} · ${fmtDur(g.minutes)}`, tm: fmtTime(new Date(g.in.ts)) };
+    };
+    const order = { over: 0, work: 1, break: 2, done: 3, absent: 4 };
+    const list = people.map((p) => ({ p, st: statusOf(p) })).sort((a, b) => order[a.st.k] - order[b.st.k] || a.p.name.localeCompare(b.p.name));
+
+    el.innerHTML = `
+      <div class="dash-card">
+        <div class="ring">
+          <svg viewBox="0 0 110 110"><circle cx="55" cy="55" r="${R}" class="ring-bg"/><circle cx="55" cy="55" r="${R}" class="ring-fg" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}"/></svg>
+          <div class="ring-txt"><b>${present}<small>/${total}</small></b><span>hadir</span></div>
+        </div>
+        <div class="dash-stats">
+          <div><i class="dot-g"></i><b>${working}</b><span>Bekerja</span></div>
+          <div><i class="dot-y"></i><b>${onBreak}</b><span>Rehat</span></div>
+          <div><i class="dot-b"></i><b>${done}</b><span>Tamat</span></div>
+          <div><i class="dot-x"></i><b>${absent}</b><span>Belum</span></div>
+        </div>
+      </div>
+
+      ${overBreak || awayN || S.settings.app_locked ? `<div class="alerts">
+        ${S.settings.app_locked ? `<button class="alert a-red" data-go="settings">🔒 App pekerja disekat</button>` : ""}
+        ${overBreak ? `<button class="alert a-red" data-go="breaks">☕ ${overBreak} lebih masa rehat</button>` : ""}
+        ${awayN ? `<button class="alert a-amber" data-go="away">📍 ${awayN} keluar kawasan</button>` : ""}
+      </div>` : ""}
+
+      <div class="sec-title flex between"><span>Status pekerja hari ini</span><span class="live"><i></i>Langsung · ${fmtTime(new Date())}</span></div>
+      <div class="plist">${list.length ? list.map(({ p, st }) => `
+        <div class="prow" data-u="${p.id}">
+          <div class="avatar av-${st.k}">${esc(initials(p.name))}</div>
+          <div class="grow"><div class="t1">${esc(p.name)}</div><div class="t2"><i class="sd sd-${st.k}"></i>${esc(st.t)}</div></div>
+          <div class="pt">${st.tm ? `<b>${st.tm}</b><small>masuk</small>` : ""}</div>
+        </div>`).join("") : `<div class="empty">Belum ada pekerja. Pergi ke tab <b>Pekerja</b> untuk kongsi link jemputan.</div>`}</div>`;
+
+    $$(".alert", el).forEach((b) => (b.onclick = () => { if (b.dataset.go === "away") S.amaranSeg = "away"; else if (b.dataset.go === "breaks") S.amaranSeg = "rehat"; navPush(b.dataset.go === "away" ? "breaks" : b.dataset.go); }));
+    $$(".prow[data-u]", el).forEach((it) => (it.onclick = () => {
+      const g = byUser.get(it.dataset.u);
+      const p = people.find((x) => x.id === it.dataset.u);
+      if (g) dayDetail(g); else toast(`${p.name} belum hadir hari ini`);
+    }));
+  }
+
+  // ---------- Lagi ----------
+  async function adminMore(el) {
+    const s = S.settings;
+    el.innerHTML = `
+      <div class="menu">
+        <button data-go="breaks"><span class="mi mi-red">${I.cup}</span><div class="grow"><b>Amaran</b><small>Rehat lebih had &amp; keluar kawasan</small></div><i>›</i></button>
+        <button data-go="notices"><span class="mi mi-blue">${I.bell}</span><div class="grow"><b>Notis kepada pekerja</b><small>Hantar pengumuman &amp; semak bacaan</small></div><i>›</i></button>
+        <button data-go="settings"><span class="mi mi-gray">${I.cog}</span><div class="grow"><b>Tetapan</b><small>Lokasi, waktu kerja, rehat, pengesahan</small></div><i>›</i></button>
+      </div>
+      <div class="menu">
+        <button id="m-lock"><span class="mi ${s.app_locked ? "mi-green" : "mi-red"}">${I.lock}</span><div class="grow"><b>${s.app_locked ? "Buka semula app pekerja" : "Sekat app pekerja"}</b><small>${s.app_locked ? "App pekerja sedang disekat (skrin hitam)" : "Jadikan app semua pekerja skrin hitam"}</small></div>
+          <span class="badge ${s.app_locked ? "b-err" : "b-ok"}">${s.app_locked ? "DISEKAT" : "Aktif"}</span></button>
+      </div>
+      <div class="menu">
+        <div class="acct"><div class="avatar">${esc(initials(S.me.name))}</div><div class="grow"><b>${esc(S.me.name || "")}</b><small>${esc(S.me.email || "")}</small></div></div>
+        <button id="m-out"><span class="mi mi-gray">${I.out}</span><div class="grow"><b>Log keluar</b></div><i>›</i></button>
+      </div>
+      <p class="small muted center">${esc(APP_NAME)} · versi ${isAndroid ? esc(window.AndroidBridge.appVersion()) : "web"}</p>`;
+    $$(".menu button[data-go]", el).forEach((b) => (b.onclick = () => navPush(b.dataset.go)));
+    $("#m-lock").onclick = () => (s.app_locked ? unlockApp() : lockApp());
+    $("#m-out").onclick = () => confirmBox("Log keluar?", "Anda perlu log masuk semula untuk mengurus pekerja.", "Log keluar", logout);
+  }
+
+  // Butiran satu hari: semua punch + selfie + peta
+  async function dayDetail(g) {
+    openModal(`<h2>${esc(g.name)}</h2><p class="muted" style="margin:0 0 10px">${fmtDate(parseKey(g.date))} · ${fmtDur(g.minutes)}</p>
+      <div>${statusBadges(g)}</div>
+      <div id="dd-list" class="mt"><div class="spin"></div></div>
+      <button class="btn ghost mt" id="dd-close">Tutup</button>`);
+    $("#dd-close").onclick = closeModal;
+    const items = await Promise.all(g.rows.map(async (r) => {
+      let url = null;
+      if (r.selfie_path) { try { url = await S.sb.signedUrl("selfies", r.selfie_path); } catch (_) {} }
+      return { r, url };
+    }));
+    const box = $("#dd-list");
+    if (!box) return;
+    box.innerHTML = items.map(({ r, url }) => `
+      <div class="card" style="background:var(--bg);box-shadow:none">
+        <div class="flex between"><b>${(TYPE[r.type] || TYPE.in).short} · ${fmtTime(new Date(r.ts), true)}
+          ${r.verify === "pin" ? '<span class="badge b-mute">🔐 PIN</span>' : r.verify === "none" ? '<span class="badge b-warn">⚠️ tanpa pengesahan</span>' : ""}</b>
+          ${r.distance_m != null ? `<span class="badge b-brand">${Math.round(r.distance_m)} m</span>` : ""}</div>
+        ${url ? `<img class="selfie-full mt" src="${url}" />` : `<p class="small muted">Tiada gambar</p>`}
+        ${r.lat != null ? `<a class="btn sm soft mt" style="width:100%;text-decoration:none" href="https://www.google.com/maps?q=${r.lat},${r.lng}" target="_blank">${I.pin.replace("<svg", '<svg width="16" height="16" fill="currentColor"')} Lihat di peta (±${Math.round(r.accuracy_m || 0)} m)</a>` : ""}
+        ${r.reason ? `<p class="small" style="background:var(--err-l);color:#7F1D1D;padding:8px 10px;border-radius:10px;margin:8px 0 0">📝 <b>Alasan lewat:</b> ${esc(r.reason)}</p>` : ""}
+        ${r.note ? `<p class="small muted">${esc(r.note)}</p>` : ""}
+      </div>`).join("");
+  }
+
+  // ---------- Pekerja ----------
+  async function adminStaff(el) {
+    const people = await guard(() => S.sb.select("profiles", "select=*&order=active.asc,name.asc")).catch(() => null);
+    if (!people) { el.innerHTML = `<div class="empty">Gagal memuat.</div>`; return; }
+    const pending = people.filter((p) => !p.active);
+    const active = people.filter((p) => p.active);
+    const row = (p) => `
+      <div class="item" data-u="${p.id}">
+        <div class="avatar">${esc(initials(p.name))}</div>
+        <div class="grow"><div class="t1">${esc(p.name)} ${p.role === "admin" ? '<span class="badge b-brand">Admin</span>' : ""}</div>
+          <div class="t2">${esc(p.staff_no ? p.staff_no + " · " : "")}${esc(p.email)}</div></div>
+        ${!p.active ? `<button class="btn sm" data-approve="${p.id}">Aktifkan</button>` : p.device_id || p.role === "admin" ? "" : '<span class="badge b-mute">Belum log masuk</span>'}
+      </div>`;
+    const code = S.settings.invite_code || "------";
+    el.innerHTML = `
+      <div class="card invite">
+        <div class="small" style="font-weight:700;opacity:.85">KOD JEMPUTAN PEKERJA</div>
+        <div class="inv-code">${esc(code)}</div>
+        <div class="small" style="opacity:.85">Kongsi link jemputan kepada pekerja. Mereka muat turun app &amp; daftar dari link itu — akaun terus aktif di bawah ${esc(S.settings.company_name || "syarikat anda")}.</div>
+        <button class="btn mt" id="inv-share" style="background:#fff;color:var(--brand-d)">📤 Kongsi link jemputan</button>
+        <div class="grid2" style="margin-top:8px">
+          <button class="btn sm" id="inv-copy" style="background:rgba(255,255,255,.15);width:100%">Salin link</button>
+          <button class="btn sm" id="inv-new" style="background:rgba(255,255,255,.15);width:100%">Jana kod baharu</button>
+        </div>
+      </div>
+      <div class="sec-title">Aktif (${active.length})</div>
+      <div class="list">${active.length ? active.map(row).join("") : `<div class="empty">Belum ada pekerja. Kongsi kod jemputan di atas.</div>`}</div>
+      ${pending.length ? `<div class="sec-title">Tidak aktif (${pending.length})</div><div class="list">${pending.map(row).join("")}</div>` : ""}`;
+    const joinUrl = ((window.APP_CONFIG && window.APP_CONFIG.JOIN_URL) || "") + "?k=" + code;
+    $("#inv-copy").onclick = () => {
+      if (navigator.clipboard) navigator.clipboard.writeText(joinUrl).then(() => toast("Link disalin", "ok"), () => toast(joinUrl));
+      else toast(joinUrl);
+    };
+    $("#inv-share").onclick = () => {
+      const msg = `Assalamualaikum 👋\nAnda dijemput menyertai sistem kehadiran *${S.settings.company_name || ""}*.\n\nTekan link ini untuk muat turun app & daftar:\n${joinUrl}\n\n(Kod jemputan: ${code})`;
+      if (isAndroid && window.AndroidBridge.shareText) window.AndroidBridge.shareText(msg);
+      else if (navigator.share) navigator.share({ text: msg }).catch(() => {});
+      else if (navigator.clipboard) navigator.clipboard.writeText(msg).then(() => toast("Mesej jemputan disalin", "ok"));
+    };
+    $("#inv-new").onclick = () => confirmBox("Jana kod jemputan baharu?", `Kod lama <b>${esc(code)}</b> tidak boleh digunakan lagi untuk daftar. Pekerja sedia ada tidak terjejas.`, "Jana kod baharu", async () => {
+      try {
+        const c = await guard(() => S.sb.rpc("regenerate_invite_code"));
+        S.settings.invite_code = c; toast("Kod baharu: " + c, "ok"); adminStaff(el);
+      } catch (_) {}
+    });
+    $$("[data-approve]", el).forEach((b) => (b.onclick = async (e) => {
+      e.stopPropagation();
+      b.disabled = true;
+      try { await guard(() => S.sb.update("profiles", `id=eq.${b.dataset.approve}`, { active: true })); toast("Akaun diaktifkan", "ok"); adminStaff(el); }
+      catch (_) { b.disabled = false; }
+    }));
+    $$(".item[data-u]", el).forEach((it) => (it.onclick = () => staffEdit(people.find((p) => p.id === it.dataset.u), () => adminStaff(el))));
+  }
+
+  function staffEdit(p, refresh) {
+    const self = p.id === S.me.id;
+    openModal(`
+      <h2>${esc(p.name)}</h2><p class="muted" style="margin:0">${esc(p.email)}</p>
+      <label class="f">Nama</label><input class="in" id="se-name" value="${esc(p.name)}" />
+      <label class="f">No. pekerja</label><input class="in" id="se-no" value="${esc(p.staff_no || "")}" />
+      <div class="flex between mt"><div><b>Akaun aktif</b><div class="small muted">Boleh punch</div></div>
+        <label class="switch"><input type="checkbox" id="se-active" ${p.active ? "checked" : ""} ${self ? "disabled" : ""}/><span></span></label></div>
+      <div class="flex between mt"><div><b>Akses HR</b><div class="small muted">Boleh guna app ClockIn HR</div></div>
+        <label class="switch"><input type="checkbox" id="se-admin" ${p.role === "admin" ? "checked" : ""} ${self ? "disabled" : ""}/><span></span></label></div>
+      <div class="card mt" style="background:var(--bg);box-shadow:none">
+        <div class="flex between"><div><b>Telefon berdaftar</b><div class="small muted">${p.device_id ? "Diikat pada satu telefon" : "Belum diikat"}</div></div>
+        ${p.device_id ? `<button class="btn sm danger" id="se-reset">Reset telefon</button>` : ""}</div>
+        <p class="small muted" style="margin:8px 0 0">Reset bila pekerja tukar telefon. Telefon seterusnya yang log masuk akan diikat.</p>
+      </div>
+      <div class="grid2 mt"><button class="btn ghost" id="se-cancel">Batal</button><button class="btn" id="se-save">Simpan</button></div>`);
+    $("#se-cancel").onclick = closeModal;
+    if ($("#se-reset")) $("#se-reset").onclick = () => {
+      guard(() => S.sb.update("profiles", `id=eq.${p.id}`, { device_id: null }))
+        .then(() => { toast("Telefon direset", "ok"); closeModal(); refresh(); }).catch(() => {});
+    };
+    $("#se-save").onclick = async () => {
+      const patch = { name: $("#se-name").value.trim() || p.name, staff_no: $("#se-no").value.trim() };
+      if (!self) { patch.active = $("#se-active").checked; patch.role = $("#se-admin").checked ? "admin" : "staff"; }
+      try { await guard(() => S.sb.update("profiles", `id=eq.${p.id}`, patch)); toast("Disimpan", "ok"); closeModal(); if (self) S.me.name = patch.name; refresh(); } catch (_) {}
+    };
+  }
+
+  // ---------- Notis ----------
+  async function adminNotices(el) {
+    el.innerHTML = `
+      <div class="card">
+        <h3>📢 Hantar notis kepada semua pekerja</h3>
+        <label class="f" style="margin-top:0">Tajuk</label>
+        <input class="in" id="nt-t" maxlength="80" placeholder="Cth: Mesyuarat bulanan" />
+        <label class="f">Mesej</label>
+        <textarea class="in" id="nt-b" rows="4" style="resize:none" placeholder="Cth: Semua staf diminta hadir di bilik mesyuarat pada Jumaat, 9 pagi."></textarea>
+        <div class="flex between mt"><div><b>Penting</b><div class="small muted">Muncul sebagai popup — pekerja wajib tekan "Faham"</div></div>
+          <label class="switch"><input type="checkbox" id="nt-imp" /><span></span></label></div>
+        <button class="btn mt" id="nt-send">Hantar notis</button>
+      </div>
+      <div class="sec-title">Notis dihantar</div>
+      <div id="nt-out"><div class="spin"></div></div>`;
+    $("#nt-send").onclick = () => {
+      const title = $("#nt-t").value.trim(), body = $("#nt-b").value.trim(), important = $("#nt-imp").checked;
+      if (!title) return toast("Isi tajuk notis", "err");
+      confirmBox("Hantar notis?", `Notis <b>${esc(title)}</b> akan dihantar kepada semua pekerja ${esc(S.settings.company_name || "")}${important ? " sebagai <b>notis penting</b>" : ""}.`, "Hantar", async () => {
+        try { await guard(() => S.sb.insert("notices", { title, body, important })); toast("Notis dihantar", "ok"); adminNotices(el); } catch (_) {}
+      });
+    };
+    const res = await guard(() => Promise.all([
+      S.sb.select("notices", "select=*&order=created_at.desc&limit=50"),
+      S.sb.select("notice_reads", "select=notice_id,user_id"),
+      S.sb.select("profiles", "select=id,name,role&active=eq.true&order=name.asc"),
+    ])).catch(() => null);
+    const out = $("#nt-out");
+    if (!res) { out.innerHTML = `<div class="card small">Jadual notis belum wujud. Jalankan SQL kemas kini v3.4 dalam Supabase.</div>`; return; }
+    const [list, reads, people] = res;
+    const staff = people.filter((p) => p.role !== "admin");
+    const by = new Map(); reads.forEach((r) => { if (!by.has(r.notice_id)) by.set(r.notice_id, new Set()); by.get(r.notice_id).add(r.user_id); });
+    out.innerHTML = list.length ? `<div class="list">${list.map((n) => {
+      const got = by.get(n.id) || new Set(); const cnt = staff.filter((p) => got.has(p.id)).length;
+      return `<div class="item" data-n="${n.id}" style="align-items:flex-start">
+        <div class="grow"><div class="t1">${n.important ? "🔴 " : ""}${esc(n.title)}</div>
+          <div class="t2">${fmtDateShort(new Date(n.created_at))} · ${fmtTime(new Date(n.created_at))}</div></div>
+        <span class="badge ${cnt >= staff.length && staff.length ? "b-ok" : "b-mute"}">Dibaca ${cnt}/${staff.length}</span></div>`;
+    }).join("")}</div>` : `<div class="list"><div class="empty">Belum ada notis.</div></div>`;
+    $$(".item[data-n]", out).forEach((it) => (it.onclick = () => {
+      const n = list.find((x) => x.id === +it.dataset.n); const got = by.get(n.id) || new Set();
+      const yes = staff.filter((p) => got.has(p.id)), no = staff.filter((p) => !got.has(p.id));
+      openModal(`${noticeHtml(n)}
+        <div class="sec-title">Sudah baca (${yes.length})</div><div class="small">${yes.map((p) => esc(p.name)).join(", ") || "—"}</div>
+        <div class="sec-title">Belum baca (${no.length})</div><div class="small" style="color:var(--err)">${no.map((p) => esc(p.name)).join(", ") || "—"}</div>
+        <div class="grid2 mt"><button class="btn danger" id="nt-del">Padam</button><button class="btn ghost" id="nt-cl">Tutup</button></div>`);
+      $("#nt-cl").onclick = closeModal;
+      $("#nt-del").onclick = () => { closeModal(); confirmBox("Padam notis?", "Notis ini akan hilang daripada app semua pekerja.", "Padam", async () => {
+        try { await guard(() => S.sb.remove("notices", `id=eq.${n.id}`)); toast("Notis dipadam", "ok"); adminNotices(el); } catch (_) {}
+      }, true); };
+    }));
+  }
+
+  // ---------- Rehat Lebih Had ----------
+  function overBreakRows(sum) {
+    const list = [];
+    for (const g of sum) for (const b of g.breaks || []) if (b.over > 0) list.push({ g, b });
+    list.sort((x, y) => new Date(y.b.out.ts) - new Date(x.b.out.ts));
+    return list;
+  }
+
+  async function adminBreaks(el) {
+    const seg = S.amaranSeg || "rehat";
+    el.innerHTML = `<div class="seg" style="margin-bottom:12px"><button data-s="rehat" class="${seg === "rehat" ? "on" : ""}">☕ Rehat lebih had</button><button data-s="away" class="${seg === "away" ? "on" : ""}">📍 Luar kawasan</button></div><div id="am-body"></div>`;
+    $$(".seg button", el).forEach((b) => (b.onclick = () => { S.amaranSeg = b.dataset.s; adminBreaks(el); }));
+    const body = $("#am-body", el);
+    if (seg === "away") return adminAway(body);
+    return adminBreaksList(body);
+  }
+
+  async function fetchAway(from, to, userId) {
+    let q = `select=*,profiles(name,staff_no)&order=start_ts.desc&limit=2000&start_ts=gte.${encodeURIComponent(from.toISOString())}&start_ts=lt.${encodeURIComponent(to.toISOString())}`;
+    if (userId) q += `&user_id=eq.${userId}`;
+    try { return await S.sb.select("away_events", q); }
+    catch (e) { if (/away_events|schema cache|does not exist/i.test(e.message)) return null; throw e; }
+  }
+
+  async function adminAway(el) {
+    const now = new Date();
+    const f = S.awayFilter || { from: dateKey(new Date(now.getFullYear(), now.getMonth(), 1)), to: dateKey(now) };
+    S.awayFilter = f;
+    el.innerHTML = `
+      ${!monitorOn() ? `<div class="card small" style="background:var(--warn-l);color:#92400E">Pemantauan luar kawasan belum dihidupkan. Pergi ke <b>Tetapan → Pantau keluar kawasan</b>.</div>` : ""}
+      <div class="card">
+        <div class="chips" id="aw-chips">${periodChips()}</div>
+        <div class="grid2">
+          <div><label class="f">Dari</label><input class="in" type="date" id="aw-from" value="${f.from}" /></div>
+          <div><label class="f">Hingga</label><input class="in" type="date" id="aw-to" value="${f.to}" /></div>
+        </div>
+        <button class="btn mt" id="aw-go2">Papar</button>
+      </div>
+      <div id="aw-out"></div>`;
+    bindChips("#aw-chips", "#aw-from", "#aw-to", () => run());
+    const run = async () => {
+      f.from = $("#aw-from").value; f.to = $("#aw-to").value;
+      if (!f.from || !f.to || f.from > f.to) return toast("Julat tarikh tidak sah", "err");
+      const out = $("#aw-out");
+      out.innerHTML = `<div class="spin"></div>`;
+      const list = await guard(() => fetchAway(parseKey(f.from), addDays(parseKey(f.to), 1))).catch(() => undefined);
+      if (list === undefined) { out.innerHTML = ""; return; }
+      if (list === null) { out.innerHTML = `<div class="card small">Jadual <b>away_events</b> belum wujud. Jalankan SQL kemas kini v2.5 dalam Supabase.</div>`; return; }
+      const per = new Map();
+      list.forEach((e) => { const p = per.get(e.user_id) || { name: e.profiles?.name || "", n: 0, min: 0 }; p.n++; p.min += e.minutes || 0; per.set(e.user_id, p); });
+      const tops = [...per.values()].sort((a, b) => b.n - a.n);
+      out.innerHTML = `
+        <div class="grid4" style="grid-template-columns:1fr 1fr">
+          <div class="stat"><div class="n" style="color:var(--err)">${list.length}</div><div class="l">Kali keluar kawasan</div></div>
+          <div class="stat"><div class="n">${tops.length}</div><div class="l">Pekerja terlibat</div></div>
+        </div>
+        ${tops.length ? `<div class="sec-title">Ikut pekerja</div><div class="list">${tops.map((p) => `
+          <div class="item"><div class="avatar" style="background:var(--err-l);color:var(--err)">${esc(initials(p.name))}</div>
+            <div class="grow"><div class="t1">${esc(p.name)}</div><div class="t2">Jumlah ${fmtDur(p.min)} di luar kawasan</div></div>
+            <span class="badge b-err">${p.n} kali</span></div>`).join("")}</div>` : ""}
+        <div class="sec-title">Senarai (${list.length})</div>
+        <div class="list">${list.length ? list.map((e) => { const a = new Date(e.start_ts), b = e.end_ts ? new Date(e.end_ts) : null; return `
+          <div class="item" style="align-items:flex-start">
+            <div class="grow">
+              <div class="t1">${esc(e.profiles?.name || "")}</div>
+              <div class="t2">${fmtDateShort(a)} · ${fmtTime(a)} → ${b ? fmtTime(b) : "belum kembali"} · ${e.max_distance_m ?? "?"} m</div>
+              <div class="small" style="margin-top:6px;color:#7F1D1D">📝 ${esc(e.reason)}</div>
+              ${e.lat != null ? `<a class="small" href="https://www.google.com/maps?q=${e.lat},${e.lng}" target="_blank">Lihat lokasi di peta</a>` : ""}
+            </div>
+            <span class="badge b-err">${e.minutes ?? "?"} min</span>
+          </div>`; }).join("") : `<div class="empty">👍 Tiada pekerja keluar kawasan dalam tempoh ini.</div>`}</div>`;
+    };
+    $("#aw-go2").onclick = run;
+    run();
+  }
+
+  async function adminBreaksList(el) {
+    const now = new Date();
+    const f = S.brkFilter || { from: dateKey(new Date(now.getFullYear(), now.getMonth(), 1)), to: dateKey(now) };
+    S.brkFilter = f;
+    el.innerHTML = `
+      <div class="card">
+        <div class="chips" id="bk-chips">${periodChips()}</div>
+        <div class="grid2">
+          <div><label class="f">Dari</label><input class="in" type="date" id="bk-from" value="${f.from}" /></div>
+          <div><label class="f">Hingga</label><input class="in" type="date" id="bk-to" value="${f.to}" /></div>
+        </div>
+        <button class="btn mt" id="bk-go">Papar</button>
+      </div>
+      <div id="bk-out"></div>`;
+    bindChips("#bk-chips", "#bk-from", "#bk-to", () => run());
+    const run = async () => {
+      f.from = $("#bk-from").value; f.to = $("#bk-to").value;
+      if (!f.from || !f.to || f.from > f.to) return toast("Julat tarikh tidak sah", "err");
+      const out = $("#bk-out");
+      out.innerHTML = `<div class="spin"></div>`;
+      const rows = await guard(() => fetchAttendance({ from: parseKey(f.from), to: addDays(parseKey(f.to), 1) })).catch(() => null);
+      if (!rows) { out.innerHTML = ""; return; }
+      const list = overBreakRows(summarize(rows));
+      const per = new Map();
+      list.forEach(({ g, b }) => { const p = per.get(g.user_id) || { name: g.name, n: 0, min: 0 }; p.n++; p.min += b.over; per.set(g.user_id, p); });
+      const tops = [...per.values()].sort((a, b) => b.n - a.n);
+      out.innerHTML = `
+        <div class="grid4" style="grid-template-columns:1fr 1fr">
+          <div class="stat"><div class="n" style="color:var(--err)">${list.length}</div><div class="l">Kali lebih had</div></div>
+          <div class="stat"><div class="n">${tops.length}</div><div class="l">Pekerja terlibat</div></div>
+        </div>
+        ${tops.length ? `<div class="sec-title">Ikut pekerja</div><div class="list">${tops.map((p) => `
+          <div class="item"><div class="avatar" style="background:var(--err-l);color:var(--err)">${esc(initials(p.name))}</div>
+            <div class="grow"><div class="t1">${esc(p.name)}</div><div class="t2">Jumlah lebih ${fmtDur(p.min)}</div></div>
+            <span class="badge b-err">${p.n} kali</span></div>`).join("")}</div>` : ""}
+        <div class="sec-title">Senarai (${list.length})</div>
+        <div class="list">${list.length ? list.map(({ g, b }, i) => `
+          <div class="item" data-i="${i}" style="align-items:flex-start">
+            <div class="grow">
+              <div class="t1">${esc(g.name)}</div>
+              <div class="t2">${fmtDateShort(parseKey(g.date))} · ${fmtTime(new Date(b.out.ts))} → ${b.in ? fmtTime(new Date(b.in.ts)) : "belum tamat"}</div>
+              ${b.reason ? `<div class="small" style="margin-top:6px;color:#7F1D1D">📝 ${esc(b.reason)}</div>` : b.over > breakGrace() && b.in ? `<div class="small muted" style="margin-top:6px">Tiada alasan</div>` : ""}
+            </div>
+            <div class="times"><span class="badge b-err">+${Math.round(b.over)}m</span><div class="muted" style="margin-top:4px">${fmtDur(b.min)}</div></div>
+          </div>`).join("") : `<div class="empty">👍 Tiada rehat melebihi had dalam tempoh ini.</div>`}</div>`;
+      $$(".item[data-i]", out).forEach((it) => (it.onclick = () => dayDetail(list[+it.dataset.i].g)));
+    };
+    $("#bk-go").onclick = run;
+    run();
+  }
+
+  // ---------- Pilihan tempoh pantas ----------
+  function periodRange(k) {
+    const t = startOfDay(new Date());
+    const dow = (t.getDay() + 6) % 7;               // Isnin = 0
+    if (k === "today") return [t, t];
+    if (k === "week") return [addDays(t, -dow), t];
+    if (k === "lastweek") return [addDays(t, -dow - 7), addDays(t, -dow - 1)];
+    if (k === "month") return [new Date(t.getFullYear(), t.getMonth(), 1), t];
+    if (k === "lastmonth") return [new Date(t.getFullYear(), t.getMonth() - 1, 1), new Date(t.getFullYear(), t.getMonth(), 0)];
+  }
+  function periodChips() {
+    return [["today", "Hari ini"], ["week", "Minggu ini"], ["lastweek", "Minggu lepas"], ["month", "Bulan ini"], ["lastmonth", "Bulan lepas"]]
+      .map(([k, l]) => `<button class="chip" data-p="${k}">${l}</button>`).join("");
+  }
+  function bindChips(box, fromSel, toSel, after) {
+    $$(box + " .chip").forEach((c) => (c.onclick = () => {
+      const [a, b] = periodRange(c.dataset.p);
+      $(fromSel).value = dateKey(a); $(toSel).value = dateKey(b);
+      $$(box + " .chip").forEach((x) => x.classList.toggle("on", x === c));
+      after();
+    }));
+  }
+
+  // ---------- Rekod & Laporan ----------
+  // ---------- Laporan ----------
+  const BULAN_PENUH = ["Januari", "Februari", "Mac", "April", "Mei", "Jun", "Julai", "Ogos", "September", "Oktober", "November", "Disember"];
+  // Tarikh tutup gaji (1–28); kosong = akhir bulan
+  const closeDay = () => { const c = S.settings && S.settings.payroll_close_day; return c >= 1 && c <= 31 ? c : null; };
+  const dim = (y, m) => new Date(y, m + 1, 0).getDate();                 // bilangan hari dalam bulan
+  const onDay = (y, m, c) => new Date(y, m, Math.min(c, dim(y, m)));     // cth. 31 hb → 30 Nov / 28 Feb
+  const dmy = (d) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+  function repRange(r) {
+    if (r.custom) return [parseKey(r.custom.from), parseKey(r.custom.to)];
+    const d = startOfDay(r.anchor);
+    if (r.mode === "day") return [d, d];
+    if (r.mode === "week") { const m = addDays(d, -((d.getDay() + 6) % 7)); return [m, addDays(m, 6)]; }
+    const c = closeDay();
+    if (!c) return [new Date(d.getFullYear(), d.getMonth(), 1), new Date(d.getFullYear(), d.getMonth() + 1, 0)];
+    // kitaran closing: tarikh closing bulan lepas hingga tarikh closing bulan ini (cth. 27/11 – 27/12)
+    const endM = d.getDate() > onDay(d.getFullYear(), d.getMonth(), c).getDate() ? d.getMonth() + 1 : d.getMonth();
+    return [onDay(d.getFullYear(), endM - 1, c), onDay(d.getFullYear(), endM, c)];
+  }
+  function repLabel(r) {
+    const [a, b] = repRange(r);
+    if (r.custom) return `${dmy(a)} – ${dmy(b)}`;
+    if (r.mode === "day") return dateKey(a) === dateKey(new Date()) ? `Hari ini · ${fmtDateShort(a)}` : fmtDate(a);
+    if (r.mode === "week") return `${a.getDate()} ${BULAN[a.getMonth()]} – ${b.getDate()} ${BULAN[b.getMonth()]} ${b.getFullYear()}`;
+    if (closeDay()) return `${dmy(a)} – ${dmy(b)}`;
+    return `${BULAN_PENUH[a.getMonth()]} ${a.getFullYear()}`;
+  }
+  function repShift(r, dir) {
+    const d = new Date(r.anchor);
+    if (r.mode === "day") d.setDate(d.getDate() + dir);
+    else if (r.mode === "week") d.setDate(d.getDate() + 7 * dir);
+    else { const y = d.getFullYear(), m = d.getMonth() + dir; r.anchor = closeDay() ? onDay(y, m, closeDay()) : new Date(y, m, 1); return; }
+    r.anchor = d;
+  }
+
+  async function adminRecords(el) {
+    const r = S.rep || (S.rep = { mode: "month", anchor: new Date(), custom: null });
+    const [from, to] = repRange(r);
+    const isFuture = (() => { if (r.custom) return true; const n = { ...r, anchor: new Date(r.anchor) }; repShift(n, 1); return repRange(n)[0] > new Date(); })();
+    el.innerHTML = `
+      <div class="rep-head">
+        <div class="seg" id="rp-mode">
+          <button data-m="day" class="${!r.custom && r.mode === "day" ? "on" : ""}">Hari</button>
+          <button data-m="week" class="${!r.custom && r.mode === "week" ? "on" : ""}">Minggu</button>
+          <button data-m="month" class="${!r.custom && r.mode === "month" ? "on" : ""}">Bulan</button>
+          <button data-m="custom" class="${r.custom ? "on" : ""}">Tarikh</button>
+        </div>
+        <div class="rep-nav">
+          <button id="rp-prev" ${r.custom ? "disabled" : ""}>‹</button>
+          <div class="grow center"><b>${esc(repLabel(r))}</b>${r.custom ? `<button class="rp-x" id="rp-custom">Tukar tarikh</button>` : !r.custom && r.mode === "month" ? `<div class="small muted">${closeDay() ? `Closing ${closeDay()} hb setiap bulan` : "Closing akhir bulan"}</div>` : ""}</div>
+          <button id="rp-next" ${r.custom || isFuture ? "disabled" : ""}>›</button>
+        </div>
+      </div>
+      <div id="rp-body"><div class="spin"></div></div>`;
+    const pickDates = () => {
+      openModal(`<h2>Pilih tarikh laporan</h2>
+        <p class="small muted" style="margin:0">Contoh: 26 Nov hingga 25 Dis untuk syarikat yang tutup gaji 25 hb.</p>
+        <div class="grid2"><div><label class="f">Dari</label><input class="in" type="date" id="rc-f" value="${dateKey(from)}" /></div>
+        <div><label class="f">Hingga</label><input class="in" type="date" id="rc-t" value="${dateKey(to)}" /></div></div>
+        <div class="grid2 mt"><button class="btn ghost" id="rc-no">Batal</button><button class="btn" id="rc-ok">Papar</button></div>`);
+      $("#rc-no").onclick = closeModal;
+      $("#rc-ok").onclick = () => {
+        const f = $("#rc-f").value, t = $("#rc-t").value;
+        if (!f || !t || f > t) return toast("Julat tarikh tidak sah", "err");
+        r.custom = { from: f, to: t }; closeModal(); adminRecords(el);
+      };
+    };
+    $$("#rp-mode button", el).forEach((b) => (b.onclick = () => {
+      if (b.dataset.m === "custom") return pickDates();
+      r.mode = b.dataset.m; r.custom = null; r.anchor = new Date(); adminRecords(el);
+    }));
+    $("#rp-prev").onclick = () => { repShift(r, -1); adminRecords(el); };
+    $("#rp-next").onclick = () => { repShift(r, 1); adminRecords(el); };
+    if ($("#rp-custom")) $("#rp-custom").onclick = pickDates;
+
+    const res = await guard(() => Promise.all([
+      fetchAttendance({ from, to: addDays(to, 1) }),
+      S.sb.select("profiles", "select=id,name,staff_no,role,active&order=name.asc"),
+    ])).catch(() => null);
+    const body = $("#rp-body");
+    if (!body || S.tab !== "records") return;
+    if (!res) { body.innerHTML = `<div class="empty">Gagal memuat laporan.</div>`; return; }
+    const [rows, people] = res;
+    const sum = summarize(rows);
+    const totalMin = sum.reduce((a, g) => a + (g.minutes || 0), 0);
+    const daysPresent = sum.filter((g) => g.in).length;
+    const daysWithMin = sum.filter((g) => g.minutes != null).length;
+    const overN = sum.reduce((a, g) => a + (g.breaks || []).filter((b) => b.over > 0).length, 0);
+    const byUser = new Map();
+    for (const g of sum) {
+      const u = byUser.get(g.user_id) || { days: 0, min: 0, mDays: 0, over: 0, short: 0, ot: 0, list: [] };
+      u.ot += g.otMin || 0;
+      if (g.in) u.days++;
+      if (g.minutes != null) { u.min += g.minutes; u.mDays++; }
+      u.over += (g.breaks || []).filter((b) => b.over > 0).length;
+      if (g.shortMin > 0) u.short++;
+      u.list.push(g); byUser.set(g.user_id, u);
+    }
+    const staff = people.filter((p) => byUser.has(p.id) || (p.active && p.role !== "admin"));
+    staff.sort((a, b) => (byUser.get(b.id)?.min || 0) - (byUser.get(a.id)?.min || 0) || a.name.localeCompare(b.name));
+    const f = { from: dateKey(from), to: dateKey(to) };
+
+    body.innerHTML = `
+      <div class="rep-sum">
+        <div><span>Jumlah jam kerja</span><b>${fmtDur(totalMin)}</b></div>
+        <div><span>Hari hadir</span><b>${daysPresent}</b></div>
+        <div><span>Purata sehari</span><b>${daysWithMin ? fmtDur(totalMin / daysWithMin) : "—"}</b></div>
+        <div class="${overN ? "bad" : ""}"><span>Lebih rehat</span><b>${overN} kali</b></div>
+      </div>
+      <div class="sec-title">Ikut pekerja</div>
+      <div class="plist">${staff.length ? staff.map((p) => {
+        const u = byUser.get(p.id);
+        const extra = !u ? "Tiada rekod" : [`${u.days} hari`, u.over ? `<span style="color:var(--err)">${u.over} lebih rehat</span>` : u.mDays ? `purata ${fmtDur(u.min / u.mDays)}` : "", u.ot ? `<span style="color:var(--brand)">OT ${fmtDur(u.ot)}</span>` : "", u.short ? `<span style="color:var(--warn)">${u.short} kurang jam</span>` : ""].filter(Boolean).join(" · ");
+        return `<div class="prow" data-u="${p.id}">
+          <div class="avatar ${u ? "" : "av-absent"}">${esc(initials(p.name))}</div>
+          <div class="grow"><div class="t1">${esc(p.name)}</div><div class="t2"><span>${extra}</span></div></div>
+          <div class="pt">${u ? `<b>${fmtDur(u.min)}</b>` : ""}</div><span class="chev">›</span>
+        </div>`;
+      }).join("") : `<div class="empty">Tiada pekerja.</div>`}</div>
+      <button class="btn mt xls" id="ex-xlsx">${I.list.replace("<svg", '<svg width="20" height="20" fill="#fff"')} Muat turun Excel</button>
+      <p class="small muted center" style="margin:8px 0 0">2 tab: Ringkasan &amp; Harian — boleh dibuka dalam Excel atau Google Sheets</p>`;
+
+    $$(".prow[data-u]", body).forEach((it) => (it.onclick = () => {
+      const p = people.find((x) => x.id === it.dataset.u), u = byUser.get(p.id);
+      if (!u) return toast(`${p.name} tiada rekod dalam tempoh ini`);
+      const days = [...u.list].sort((a, b) => (a.date < b.date ? 1 : -1));
+      openModal(`
+        <div class="flex between"><div><h2 style="margin:0">${esc(p.name)}</h2><div class="small muted">${esc(repLabel(r))}</div></div><button class="icon-btn" id="ed-x" style="background:#F1F3F8">${I.x.replace("<svg", '<svg width="18" height="18" fill="#475069"')}</button></div>
+        <div class="rep-sum mt" style="grid-template-columns:repeat(${useDaily() ? 4 : 3},1fr)">
+          <div><span>Jam kerja</span><b>${fmtDur(u.min)}</b></div>
+          <div><span>Hari hadir</span><b>${u.days}</b></div>
+          ${useDaily() ? `<div><span>Lebih masa</span><b>${fmtDur(u.ot)}</b></div>` : ""}
+          <div class="${u.over ? "bad" : ""}"><span>Lebih rehat</span><b>${u.over}</b></div>
+        </div>
+        <div class="dlist mt">${days.map((g, i) => {
+          const bad = g.breakOver || g.shortMin > 0 || !g.in;
+          return `<div class="drow ${bad ? "bad" : ""}" data-i="${i}">
+            <div class="dd"><b>${parseKey(g.date).getDate()}</b><small>${HARI[parseKey(g.date).getDay()].slice(0, 3)}</small></div>
+            <div class="grow"><div class="t1">${g.in ? fmtTime(new Date(g.in.ts)) : "--:--"} → ${g.out ? fmtTime(new Date(g.out.ts)) : "--:--"}</div>
+              <div class="t2">${g.breakMin != null ? `Rehat ${fmtDur(g.breakMin)}${g.breakOver ? ` <span style="color:var(--err)">(+${g.breakOver}m)</span>` : ""}` : "Tiada rehat"}${g.shortMin > 0 ? ` · <span style="color:var(--warn)">kurang ${fmtDur(g.shortMin)}</span>` : ""}${g.otMin > 0 ? ` · <span style="color:var(--brand)">OT ${fmtDur(g.otMin)}</span>` : ""}</div>
+              ${(g.breakReasons || []).length ? `<div class="small" style="color:#7F1D1D;margin-top:2px">📝 ${esc(g.breakReasons.join(" | "))}</div>` : ""}</div>
+            <div class="pt"><b>${fmtDur(g.minutes)}</b></div></div>`;
+        }).join("")}</div>`);
+      $("#ed-x").onclick = closeModal;
+      $$(".drow", $("#modal-body")).forEach((d) => (d.onclick = () => { const g = days[+d.dataset.i]; closeModal(); dayDetail(g); }));
+    }));
+
+    $("#ex-xlsx").onclick = async () => {
+      const b = $("#ex-xlsx"); b.disabled = true;
+      let away = [];
+      try { away = (await fetchAway(from, addDays(to, 1))) || []; } catch (_) {}
+      try { exportXlsx(rows, sum, f, "", away); } catch (e) { toast("Gagal jana laporan: " + e.message, "err"); }
+      b.disabled = false;
+    };
+  }
+
+  // ---------- Laporan Excel ----------
+  function exportXlsx(raw, sum, f, who, away) {
+    const co = (S.settings && S.settings.company_name) || APP_NAME;
+    // masa sebenar Excel (pecahan hari) dipapar sebagai [h]:mm — boleh guna formula
+    const tm = (m) => (m == null ? "" : { v: Math.round(m) / 1440, s: "hm" });
+    const period = `${fmtDate(parseKey(f.from))} hingga ${fmtDate(parseKey(f.to))}`;
+    const head = (title, cols) => [[{ v: `${co} — ${title}`, s: "t" }], [period], [], cols.map((c) => ({ v: c, s: "h" }))];
+    const H = 4;
+
+    // luar kawasan ikut pekerja + tarikh
+    const awayBy = new Map();
+    (away || []).forEach((e) => { const k = e.user_id + "|" + dateKey(new Date(e.start_ts)); if (!awayBy.has(k)) awayBy.set(k, []); awayBy.get(k).push(e); });
+
+    // catatan ringkas untuk satu hari
+    const notes = (g) => {
+      const n = [];
+      if (!g.in) n.push("Tiada mula kerja");
+      if (g.in && !g.out && g.date !== dateKey(new Date())) n.push("Tiada tamat kerja");
+      (g.breaks || []).filter((b) => b.over > 0).forEach((b) => n.push(`Lebih rehat ${Math.round(b.over)} min${b.reason ? ` (${b.reason})` : ""}`));
+      if (g.shortMin > 0) n.push(`Kurang jam ${fmtHM(g.shortMin)}`);
+      if (g.lateMin > 0) n.push(`Lewat ${g.lateMin} min`);
+      (awayBy.get(g.user_id + "|" + g.date) || []).forEach((e) => n.push(`Luar kawasan ${e.minutes ?? "?"} min (${e.reason})`));
+      return n.join("; ");
+    };
+
+    // 1. Ringkasan ikut pekerja
+    const per = new Map();
+    for (const g of sum) {
+      const a = per.get(g.user_id) || { name: g.name, staff_no: g.staff_no, days: 0, min: 0, mDays: 0, over: 0, short: 0, away: 0, ot: 0 };
+      a.ot += g.otMin || 0;
+      if (g.in) a.days++;
+      if (g.minutes != null) { a.min += g.minutes; a.mDays++; }
+      a.over += (g.breaks || []).filter((b) => b.over > 0).length;
+      if (g.shortMin > 0) a.short++;
+      per.set(g.user_id, a);
+    }
+    (away || []).forEach((e) => { const a = per.get(e.user_id); if (a) a.away++; });
+    const people = [...per.values()].sort((x, y) => x.name.localeCompare(y.name));
+    const cols1 = ["No Pekerja", "Nama", "Hari Hadir", "Jumlah Jam", "Purata Sehari"]
+      .concat(useDaily() ? ["Lebih Masa (OT)", "Kurang Jam (hari)"] : []).concat(["Lebih Rehat (kali)", "Luar Kawasan (kali)"]);
+    const red = (n) => (n ? { v: n, s: "r" } : 0);
+    const rows1 = head("Ringkasan Kehadiran", cols1)
+      .concat(people.map((a) => [a.staff_no, a.name, a.days, tm(a.min), a.mDays ? tm(a.min / a.mDays) : ""]
+        .concat(useDaily() ? [tm(a.ot), red(a.short)] : []).concat([red(a.over), red(a.away)])));
+    const merges1 = [];
+    if (useDaily()) { rows1.push([], [`Sasaran ${fmtHM(dailyMin())} jam sehari (${inclBreak() ? "termasuk" : "tidak termasuk"} rehat). Jumlah Jam dalam format jam:minit.`]); merges1.push(`A${rows1.length}:${XLSX_LITE.colName(cols1.length - 1)}${rows1.length}`); }
+
+    // 2. Harian — disusun ikut nama, kemudian tarikh
+    const daily = [...sum].sort((a, b) => a.name.localeCompare(b.name) || (a.date < b.date ? -1 : 1));
+    const rows2 = head("Kehadiran Harian", ["Tarikh", "Hari", "Nama", "Mula Kerja", "Tamat Kerja", "Rehat (min)", "Jam Kerja"].concat(useDaily() ? ["Lebih Masa (OT)"] : []).concat(["Catatan"]));
+    let last = null;
+    daily.forEach((g) => {
+      if (last && last !== g.user_id) rows2.push([]);
+      last = g.user_id;
+      const d = parseKey(g.date), n = notes(g);
+      rows2.push([g.date, HARI[d.getDay()], g.name, g.in ? fmtTime(new Date(g.in.ts)) : "", g.out ? fmtTime(new Date(g.out.ts)) : "",
+        g.breakMin != null ? Math.round(g.breakMin) : "", tm(g.minutes)].concat(useDaily() ? [g.otMin > 0 ? tm(g.otMin) : ""] : []).concat([n ? { v: n, s: "r" } : ""]));
+    });
+    if (!daily.length) rows2.push(["Tiada rekod dalam tempoh ini."]);
+
+    // tajuk & tempoh digabung merentas lajur supaya lajur pertama tidak jadi lebar
+    const top = (n) => [`A1:${XLSX_LITE.colName(n - 1)}1`, `A2:${XLSX_LITE.colName(n - 1)}2`];
+    const sheets = [
+      { name: "Ringkasan", freeze: H, widths: [12, 26, 11, 13, 14].concat(useDaily() ? [16, 17] : []).concat([17, 18]), rows: rows1, merges: top(cols1.length).concat(merges1) },
+      { name: "Harian", freeze: H, widths: [12, 9, 24, 11, 11, 11, 11].concat(useDaily() ? [14] : []).concat([60]), rows: rows2, merges: top(useDaily() ? 9 : 8) },
+    ];
+    const bytes = XLSX_LITE.build(sheets);
+    const name = `Kehadiran_${co.replace(/[^A-Za-z0-9]+/g, "_")}_${f.from}_${f.to}.xlsx`;
+    const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    if (isAndroid && window.AndroidBridge.shareBase64) return window.AndroidBridge.shareBase64(name, XLSX_LITE.toBase64(bytes), mime);
+    const el = document.createElement("a");
+    el.href = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    el.download = name; document.body.appendChild(el); el.click(); el.remove();
+    return bytes;
+  }
+  window.__exportXlsx = exportXlsx; // untuk ujian
+
+  function csv(rows) {
+    const cell = (v) => { const s = v == null ? "" : String(v); return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    return "﻿" + rows.map((r) => r.map(cell).join(",")).join("\r\n");
+  }
+  function saveFile(name, content) {
+    if (isAndroid) return window.AndroidBridge.shareFile(name, content, "text/csv");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }
+  function exportSummary(sum, f) {
+    const rows = [["Tarikh", "Hari", "No Pekerja", "Nama", "Masuk", "Keluar", "Jam Kerja", "Minit Kerja", "Lewat (minit)", "Balik Awal (minit)", "Keluar Rehat", "Habis Rehat", "Minit Rehat", "Lebih Rehat (minit)", "Jarak Masuk (m)", "Status"]];
+    [...sum].sort((a, b) => (a.date === b.date ? a.name.localeCompare(b.name) : a.date < b.date ? -1 : 1)).forEach((g) => {
+      const d = parseKey(g.date);
+      rows.push([g.date, HARI[d.getDay()], g.staff_no, g.name,
+        g.in ? fmtTime(new Date(g.in.ts)) : "", g.out ? fmtTime(new Date(g.out.ts)) : "",
+        g.minutes != null ? fmtDur(g.minutes) : "", g.minutes != null ? Math.round(g.minutes) : "",
+        g.in && g.lateMin != null ? g.lateMin : "", g.out && g.earlyMin != null ? g.earlyMin : "",
+        g.breakOuts.map((r) => fmtTime(new Date(r.ts))).join(" / "), g.breakIns.map((r) => fmtTime(new Date(r.ts))).join(" / "),
+        g.breakMin != null ? Math.round(g.breakMin) : "", g.breakOver || "",
+        g.in && g.in.distance_m != null ? Math.round(g.in.distance_m) : "",
+        !g.in ? "Tiada mula kerja" : !useWH() ? "Hadir" : g.lateMin > 0 ? "Lewat" : "Tepat masa"]);
+    });
+    saveFile(`Kehadiran_${f.from}_hingga_${f.to}.csv`, csv(rows));
+  }
+  function exportRaw(list, f) {
+    const rows = [["Tarikh", "Masa", "No Pekerja", "Nama", "Jenis", "Latitud", "Longitud", "Ketepatan GPS (m)", "Jarak Pejabat (m)", "Ada Gambar", "Catatan"]];
+    list.forEach((r) => {
+      const d = new Date(r.ts);
+      rows.push([dateKey(d), fmtTime(d, true), r.profiles?.staff_no || "", r.profiles?.name || "", (TYPE[r.type] || TYPE.in).done,
+        r.lat ?? "", r.lng ?? "", r.accuracy_m != null ? Math.round(r.accuracy_m) : "", r.distance_m != null ? Math.round(r.distance_m) : "",
+        r.selfie_path ? "Ya" : "Tidak", r.note || ""]);
+    });
+    saveFile(`Punch_${f.from}_hingga_${f.to}.csv`, csv(rows));
+  }
+
+  // ---------- Tetapan ----------
+  function adminSettings(el) {
+    const s = S.settings;
+    const grp = (id, ic, title, sub, inner, open) => `<details class="grp" ${open ? "open" : ""}><summary><span class="mi mi-gray">${ic}</span><div class="grow"><b>${title}</b><small>${sub}</small></div><i>›</i></summary><div class="grp-b">${inner}</div></details>`;
+    el.innerHTML = `
+      ${grp("co", I.users, "Syarikat", esc(s.company_name || ""), `
+        <label class="f" style="margin-top:0">Nama syarikat</label><input class="in" id="st-co" value="${esc(s.company_name || "")}" />`)}
+      ${grp("loc", I.pin, "Lokasi pejabat", s.office_lat != null ? `Radius ${s.radius_m} m${s.away_monitor ? " · dipantau" : ""}` : "Belum ditetapkan", `
+        <button class="btn soft" id="st-here">${I.pin.replace("<svg", '<svg width="18" height="18" fill="currentColor"')} Guna lokasi saya sekarang</button>
+        <div class="grid2">
+          <div><label class="f">Latitud</label><input class="in" id="st-lat" inputmode="decimal" value="${s.office_lat ?? ""}" /></div>
+          <div><label class="f">Longitud</label><input class="in" id="st-lng" inputmode="decimal" value="${s.office_lng ?? ""}" /></div>
+        </div>
+        <label class="f">Radius dibenarkan (meter)</label><input class="in" type="number" id="st-rad" min="20" value="${s.radius_m ?? 150}" />
+        <p class="small muted" id="st-map" style="margin:8px 0 0">${s.office_lat != null ? `<a href="https://www.google.com/maps?q=${s.office_lat},${s.office_lng}" target="_blank">Lihat lokasi di peta</a>` : "Kosongkan latitud/longitud untuk matikan semakan lokasi."}</p>
+        <div class="hr-line"></div>
+        <div class="flex between"><div><b>Pantau keluar kawasan</b><div class="small muted">Semasa bekerja. Pekerja wajib tunjuk sebab jika keluar radius terlalu lama.</div></div>
+          <label class="switch"><input type="checkbox" id="st-aw" ${s.away_monitor ? "checked" : ""}/><span></span></label></div>
+        <label class="f">Amaran selepas berada di luar (minit)</label>
+        <input class="in" type="number" id="st-awm" min="1" value="${awayMin()}" />`, s.office_lat == null)}
+      ${grp("wh", I.today, "Waktu & jam bekerja", useDaily() ? `${(s.daily_hours || 8)} jam sehari · ${inclBreak() ? "termasuk" : "tanpa"} rehat` : useWH() ? `${(s.work_start || "").slice(0, 5)}–${(s.work_end || "").slice(0, 5)}` : "Jadual bebas", `
+        <div class="flex between"><div><b>Waktu kerja tetap</b><div class="small muted">OFF jika pekerja ikut jadual sendiri — tiada kiraan lewat / balik awal</div></div>
+          <label class="switch"><input type="checkbox" id="st-wh" ${useWH() ? "checked" : ""}/><span></span></label></div>
+        <div class="grid2" id="st-wh-box" style="${useWH() ? "" : "display:none"}">
+          <div><label class="f">Mula kerja</label><input class="in" type="time" id="st-ws" value="${esc((s.work_start || "09:00").slice(0, 5))}" /></div>
+          <div><label class="f">Tamat kerja</label><input class="in" type="time" id="st-we" value="${esc((s.work_end || "18:00").slice(0, 5))}" /></div>
+        </div>
+        <div class="hr-line"></div>
+        <div class="flex between"><div><b>Jam bekerja sehari</b><div class="small muted">Sasaran jam kerja setiap hari</div></div>
+          <label class="switch"><input type="checkbox" id="st-dh" ${useDaily() ? "checked" : ""}/><span></span></label></div>
+        <div id="st-dh-box" style="${useDaily() ? "" : "display:none"}">
+          <label class="f">Jumlah jam sehari</label>
+          <input class="in" type="number" id="st-dhv" min="1" max="24" step="0.5" value="${s.daily_hours || 8}" />
+        </div>
+        <label class="f">Kiraan jam bekerja</label>
+        <div class="seg" id="st-ib">
+          <button data-v="0" class="${inclBreak() ? "" : "on"}">Tidak termasuk rehat</button>
+          <button data-v="1" class="${inclBreak() ? "on" : ""}">Termasuk rehat</button>
+        </div>
+        <p class="small muted" style="margin:8px 0 0" id="st-ib-txt"></p>`)}
+      ${grp("brk", I.cup, "Rehat", `Had ${breakLimit()} minit · alasan jika lewat ${breakGrace()} minit`, `
+        <label class="f" style="margin-top:0">Had masa rehat (minit)</label>
+        <input class="in" type="number" id="st-brk" min="5" value="${breakLimit()}" />
+        <p class="small muted" style="margin:8px 0 0">Pekerja dapat notifikasi 5 minit sebelum tamat. Rekod jadi merah jika melebihi had.</p>
+        <label class="f">Lewat lebih (minit) → wajib tulis alasan</label>
+        <input class="in" type="number" id="st-grace" min="0" value="${breakGrace()}" />`)}
+      ${grp("rep", I.list, "Laporan", closeDay() ? `Closing ${closeDay()} hb setiap bulan` : "Closing akhir bulan", `
+        <label class="f" style="margin-top:0">Tarikh closing bulanan</label>
+        <select class="in" id="st-close">
+          <option value="">Akhir bulan</option>
+          ${Array.from({ length: 31 }, (_, i) => i + 1).map((d) => `<option value="${d}" ${closeDay() === d ? "selected" : ""}>${d} hb</option>`).join("")}
+        </select>
+        <p class="small muted" style="margin:8px 0 0" id="st-close-eg"></p>`)}
+      ${grp("ver", I.fp, "Pengesahan punch", `${s.require_selfie !== false ? "Gambar wajib" : "Tanpa gambar"} · ${s.allow_no_fingerprint === false ? "cap jari sahaja" : "cap jari / PIN"}`, `
+        <div class="flex between"><div><b>Wajib ambil gambar</b><div class="small muted">Kamera depan atau belakang, setiap kali punch</div></div>
+          <label class="switch"><input type="checkbox" id="st-selfie" ${s.require_selfie !== false ? "checked" : ""}/><span></span></label></div>
+        <div class="hr-line"></div>
+        <div class="flex between"><div><b>Benarkan telefon tanpa cap jari</b><div class="small muted">Guna PIN / corak / wajah. Jika tiada kunci skrin, gambar diwajibkan &amp; rekod ditanda.</div></div>
+          <label class="switch"><input type="checkbox" id="st-nofp" ${s.allow_no_fingerprint === false ? "" : "checked"}/><span></span></label></div>`)}
+      <div class="save-bar"><button class="btn" id="st-save">Simpan tetapan</button></div>`;
+    const closeEg = () => {
+      const v = parseInt($("#st-close").value, 10), t = new Date();
+      $("#st-close-eg").textContent = v
+        ? `Contoh: laporan bulan ini = ${dmy(onDay(t.getFullYear(), t.getMonth() - (t.getDate() > v ? 0 : 1), v))} hingga ${dmy(onDay(t.getFullYear(), t.getMonth() + (t.getDate() > v ? 1 : 0), v))}`
+        : `Contoh: laporan bulan ini = 01/${pad(t.getMonth() + 1)}/${t.getFullYear()} hingga ${dim(t.getFullYear(), t.getMonth())}/${pad(t.getMonth() + 1)}/${t.getFullYear()}`;
+    };
+    $("#st-close").onchange = closeEg; closeEg();
+    $("#st-dh").onchange = (e) => { $("#st-dh-box").style.display = e.target.checked ? "" : "none"; };
+    let ib = inclBreak();
+    const ibTxt = () => { $("#st-ib-txt").textContent = ib
+      ? "Contoh: masuk 9:00, keluar 18:00, rehat 1 jam → dikira 9 jam."
+      : "Contoh: masuk 9:00, keluar 18:00, rehat 1 jam → dikira 8 jam."; };
+    ibTxt();
+    $$("#st-ib button").forEach((b) => (b.onclick = () => { ib = b.dataset.v === "1"; $$("#st-ib button").forEach((x) => x.classList.toggle("on", x === b)); ibTxt(); }));
+    $("#st-wh").onchange = (e) => { $("#st-wh-box").style.display = e.target.checked ? "" : "none"; };
+    $("#st-here").onclick = () => {
+      const b = $("#st-here"); b.disabled = true; b.textContent = "Mengesan lokasi...";
+      navigator.geolocation.getCurrentPosition((p) => {
+        $("#st-lat").value = p.coords.latitude.toFixed(6);
+        $("#st-lng").value = p.coords.longitude.toFixed(6);
+        b.disabled = false; b.textContent = `Lokasi diambil (±${Math.round(p.coords.accuracy)} m) — tekan Simpan`;
+      }, (e) => { b.disabled = false; b.textContent = "Guna lokasi saya sekarang"; toast("Gagal dapat lokasi: " + e.message, "err"); },
+      { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 });
+    };
+    $("#st-save").onclick = async () => {
+      const lat = $("#st-lat").value.trim(), lng = $("#st-lng").value.trim();
+      const patch = {
+        company_name: $("#st-co").value.trim() || "Syarikat Saya",
+        work_start: $("#st-ws").value || "09:00",
+        work_end: $("#st-we").value || "18:00",
+        use_work_hours: $("#st-wh").checked,
+        break_minutes: Math.max(5, parseInt($("#st-brk").value, 10) || 60),
+        break_grace: Math.max(0, parseInt($("#st-grace").value, 10) || 0),
+        use_daily_hours: $("#st-dh").checked,
+        away_monitor: $("#st-aw").checked,
+        payroll_close_day: $("#st-close").value ? parseInt($("#st-close").value, 10) : null,
+        allow_no_fingerprint: $("#st-nofp").checked,
+        away_minutes: Math.max(1, parseInt($("#st-awm").value, 10) || 5),
+        daily_hours: Math.min(24, Math.max(1, parseFloat($("#st-dhv").value) || 8)),
+        hours_include_break: ib,
+        office_lat: lat === "" ? null : Number(lat),
+        office_lng: lng === "" ? null : Number(lng),
+        radius_m: Math.max(20, parseInt($("#st-rad").value, 10) || 150),
+        require_selfie: $("#st-selfie").checked,
+        updated_at: new Date().toISOString(),
+      };
+      if ((patch.office_lat === null) !== (patch.office_lng === null) || Number.isNaN(patch.office_lat) || Number.isNaN(patch.office_lng))
+        return toast("Latitud & longitud mesti diisi kedua-duanya", "err");
+      try {
+        const r = await guard(() => S.sb.update("companies", `id=eq.${S.me.company_id}`, patch));
+        S.settings = r[0] || Object.assign(S.settings, patch);
+        toast("Tetapan disimpan", "ok");
+        go("settings");
+      } catch (_) {}
+    };
+  }
+
+  boot();
+})();

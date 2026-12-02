@@ -80,7 +80,12 @@
       </div></div>
     </div>
 
-    <div class="hr">Anda HR / majikan? <a href="ClockIn-HR.apk" download>Muat turun app HR</a> dan daftar syarikat anda secara percuma.</div>
+    <div class="card" style="text-align:center">
+      <h2>Tiada telefon Android? Guna versi web</h2>
+      <p>Buka di browser (iPhone, laptop atau PC). Punch guna <b>gambar + GPS</b>, tanpa cap jari.</p>
+      <a class="btn ghost" id="web" href="app/">Buka ClockIn versi web</a>
+    </div>
+    <div class="hr">Anda HR / majikan? <a href="ClockIn-HR.apk" download>Muat turun app HR</a> atau <a href="hr/">buka ClockIn HR versi web</a>, dan daftar syarikat anda secara percuma.</div>
   </main>
 
 <script>
@@ -106,6 +111,7 @@
     $("has-code").classList.remove("hidden");
     $("no-code").classList.add("hidden");
     $("code").textContent = code;
+    $("web").href = "app/?k=" + code;
     $("open").href = "intent://join?k=" + code + "#Intent;scheme=rzibkehadiran;package=" + PKG + ";end";
     checkInvite(code).then(function (name) {
       if (name) {
