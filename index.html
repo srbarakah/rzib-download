@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<meta name="theme-color" content="#0B4F4A" />
+<title>Jemputan RZIB Kehadiran</title>
+<meta property="og:title" content="Jemputan sistem kehadiran — RZIB Kehadiran" />
+<meta property="og:description" content="Muat turun app & daftar dengan kod jemputan syarikat anda." />
+<style>
+  :root { --brand:#0F766E; --brand-d:#0B4F4A; --brand-l:#CCFBF1; --bg:#F4F7F6; --ink:#0F172A; --muted:#64748B; --line:#E2E8F0; --ok:#16A34A; --err:#DC2626; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); line-height:1.45; }
+  .hero { background:linear-gradient(135deg,var(--brand-d),var(--brand)); color:#fff; padding:28px 20px 70px; text-align:center; }
+  .logo { width:72px; height:72px; border-radius:20px; background:rgba(255,255,255,.15); display:grid; place-items:center; margin:0 auto 12px; }
+  .logo svg { width:44px; height:44px; fill:#fff; }
+  .hero .k { font-size:13px; opacity:.85; letter-spacing:.04em; }
+  .hero h1 { margin:4px 0 4px; font-size:24px; }
+  .hero p { margin:0; opacity:.9; font-size:15px; }
+  main { max-width:480px; margin:-48px auto 30px; padding:0 16px; }
+  .card { background:#fff; border-radius:18px; padding:18px; box-shadow:0 2px 10px rgba(15,23,42,.07); margin-bottom:14px; }
+  .step { display:flex; gap:14px; align-items:flex-start; }
+  .num { flex:none; width:34px; height:34px; border-radius:50%; background:var(--brand); color:#fff; font-weight:800; display:grid; place-items:center; }
+  .step h2 { margin:4px 0 4px; font-size:17px; }
+  .step p { margin:0 0 12px; color:var(--muted); font-size:14px; }
+  .btn { display:flex; align-items:center; justify-content:center; gap:10px; width:100%; padding:16px; border-radius:14px; border:0; font-size:17px; font-weight:800; text-decoration:none; color:#fff; background:var(--brand); }
+  .btn:active { transform:scale(.98); }
+  .btn.alt { background:#16A34A; }
+  .btn.ghost { background:var(--brand-l); color:var(--brand-d); font-size:15px; padding:12px; }
+  .btn svg { width:24px; height:24px; fill:currentColor; }
+  .code { font-family:ui-monospace,"Roboto Mono",monospace; font-size:38px; font-weight:800; letter-spacing:8px; text-align:center; color:var(--brand-d); background:var(--bg); border:2px dashed var(--brand); border-radius:14px; padding:10px 0; margin:4px 0 10px; }
+  .note { font-size:13px; color:var(--muted); background:#FFFBEB; border-radius:12px; padding:10px 12px; margin-top:10px; }
+  .note b { color:#92400E; }
+  input.in { width:100%; padding:14px; border:2px solid var(--line); border-radius:12px; font-size:24px; font-weight:800; letter-spacing:6px; text-align:center; text-transform:uppercase; font-family:ui-monospace,monospace; outline:none; }
+  input.in:focus { border-color:var(--brand); }
+  .msg { font-size:14px; min-height:20px; margin:8px 0 0; text-align:center; }
+  .hr { text-align:center; font-size:14px; color:var(--muted); }
+  .hr a { color:#1E3A8A; font-weight:700; }
+  .hidden { display:none !important; }
+  .toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:10px 16px; border-radius:10px; font-weight:600; font-size:14px; }
+</style>
+</head>
+<body>
+  <div class="hero">
+    <div class="logo"><svg viewBox="0 0 24 24"><path d="M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2-.13-.24-.04-.55.2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67-.09.18-.26.28-.44.28zM3.5 9.72c-.1 0-.2-.03-.29-.09-.23-.16-.28-.47-.12-.7.99-1.4 2.25-2.5 3.75-3.27C9.98 4.04 14 4.03 17.15 5.65c1.5.77 2.76 1.86 3.75 3.25.16.22.11.54-.12.7-.23.16-.54.11-.7-.12-.9-1.26-2.04-2.25-3.39-2.94-2.87-1.47-6.54-1.47-9.4.01-1.36.7-2.5 1.7-3.4 2.96-.08.14-.23.21-.39.21zm6.25 12.07c-.13 0-.26-.05-.35-.15-.87-.87-1.34-1.43-2.01-2.64-.69-1.23-1.05-2.73-1.05-4.34 0-2.97 2.54-5.39 5.66-5.39s5.66 2.42 5.66 5.39c0 .28-.22.5-.5.5s-.5-.22-.5-.5c0-2.42-2.09-4.39-4.66-4.39-2.57 0-4.66 1.97-4.66 4.39 0 1.44.32 2.77.93 3.85.64 1.15 1.08 1.64 1.85 2.42.19.2.19.51 0 .71-.11.1-.24.15-.37.15zm7.17-1.85c-1.19 0-2.24-.3-3.1-.89-1.49-1.01-2.38-2.65-2.38-4.39 0-.28.22-.5.5-.5s.5.22.5.5c0 1.41.72 2.74 1.94 3.56.71.48 1.54.71 2.54.71.24 0 .64-.03 1.04-.1.27-.05.53.13.58.41.05.27-.13.53-.41.58-.57.11-1.07.12-1.21.12zM14.91 22c-.04 0-.09-.01-.13-.02-1.59-.44-2.63-1.03-3.72-2.1-1.4-1.39-2.17-3.24-2.17-5.22 0-1.62 1.38-2.94 3.08-2.94 1.7 0 3.08 1.32 3.08 2.94 0 1.07.93 1.94 2.08 1.94s2.08-.87 2.08-1.94c0-3.77-3.25-6.83-7.25-6.83-2.84 0-5.44 1.58-6.61 4.03-.39.81-.59 1.76-.59 2.8 0 .78.07 2.01.67 3.61.1.26-.03.55-.29.64-.26.1-.55-.04-.64-.29-.49-1.31-.73-2.61-.73-3.96 0-1.2.23-2.29.68-3.24 1.33-2.79 4.28-4.6 7.51-4.6 4.55 0 8.25 3.51 8.25 7.83 0 1.62-1.38 2.94-3.08 2.94s-3.08-1.32-3.08-2.94c0-1.07-.93-1.94-2.08-1.94s-2.08.87-2.08 1.94c0 1.71.66 3.31 1.87 4.51.95.94 1.86 1.46 3.27 1.85.27.07.42.35.35.61-.05.23-.26.38-.47.38z"/></svg></div>
+    <div class="k">RZIB KEHADIRAN</div>
+    <h1 id="title">Sistem kehadiran pekerja</h1>
+    <p id="sub">Punch masuk kerja dengan cap jari</p>
+  </div>
+
+  <main>
+    <!-- Langkah 1 -->
+    <div class="card">
+      <div class="step"><div class="num">1</div><div style="flex:1">
+        <h2>Muat turun & pasang app</h2>
+        <p>Tekan butang di bawah, kemudian buka fail yang dimuat turun dan tekan <b>Pasang / Install</b>.</p>
+        <a class="btn" id="dl" href="RZIB-Kehadiran.apk" download>
+          <svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>Muat turun app</a>
+        <div class="note">Jika telefon tanya <b>"Benarkan pasang dari sumber ini?"</b> tekan <b>Tetapan → Benarkan</b>, kemudian kembali dan tekan <b>Pasang</b>. App ini untuk telefon Android sahaja.</div>
+      </div></div>
+    </div>
+
+    <!-- Langkah 2 -->
+    <div class="card">
+      <div class="step"><div class="num">2</div><div style="flex:1">
+        <h2>Buka app & daftar</h2>
+        <div id="has-code" class="hidden">
+          <p>Selepas app dipasang, tekan butang ini. Kod jemputan akan diisi secara automatik.</p>
+          <a class="btn alt" id="open">
+            <svg viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 00-2 2v14a2 2 0 002 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg>Buka app & daftar</a>
+          <p style="margin:14px 0 6px;text-align:center">Jika butang tidak berfungsi, buka app → <b>Daftar</b> → masukkan kod ini:</p>
+          <div class="code" id="code"></div>
+          <button class="btn ghost" id="copy">Salin kod</button>
+        </div>
+        <div id="no-code">
+          <p>Buka app, tekan <b>Daftar</b>, dan masukkan kod jemputan 6 huruf daripada HR syarikat anda.</p>
+          <input class="in" id="kin" maxlength="6" placeholder="KOD" autocomplete="off" />
+          <div class="msg" id="kmsg"></div>
+        </div>
+      </div></div>
+    </div>
+
+    <div class="hr">Anda HR / majikan? <a href="RZIB-Kehadiran-HR.apk" download>Muat turun app HR</a> dan daftar syarikat anda secara percuma.</div>
+  </main>
+
+<script>
+  var SUPABASE_URL = "https://hrnhmymdfcycwkxfaakv.supabase.co";
+  var SUPABASE_KEY = "sb_publishable_5IEHitGKhuBmJm3-45ZOtg__IhP-Dmn";
+  var PKG = "com.srcreative.kehadiran";
+
+  function $(id) { return document.getElementById(id); }
+  function toast(t) { var d = document.createElement("div"); d.className = "toast"; d.textContent = t; document.body.appendChild(d); setTimeout(function () { d.remove(); }, 2200); }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+
+  function checkInvite(code) {
+    return fetch(SUPABASE_URL + "/rest/v1/rpc/check_invite", {
+      method: "POST", headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_code: code })
+    }).then(function (r) { return r.ok ? r.json() : undefined; }).catch(function () { return undefined; });
+  }
+
+  var m = location.search.match(/[?&]k=([A-Za-z0-9]{6})/);
+  var code = m ? m[1].toUpperCase() : "";
+
+  if (code) {
+    $("has-code").classList.remove("hidden");
+    $("no-code").classList.add("hidden");
+    $("code").textContent = code;
+    $("open").href = "intent://join?k=" + code + "#Intent;scheme=rzibkehadiran;package=" + PKG + ";end";
+    checkInvite(code).then(function (name) {
+      if (name) {
+        $("title").innerHTML = "Anda dijemput menyertai<br>" + esc(name);
+        $("sub").textContent = "Ikut 2 langkah mudah di bawah";
+      } else if (name === null) {
+        $("sub").textContent = "Kod jemputan ini tidak sah lagi. Minta link terkini daripada HR.";
+      }
+    });
+  }
+
+  $("copy") && ($("copy").onclick = function () {
+    if (navigator.clipboard) navigator.clipboard.writeText(code).then(function () { toast("Kod disalin: " + code); });
+  });
+
+  $("kin").oninput = function (e) {
+    var v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""); e.target.value = v;
+    var msg = $("kmsg"); msg.textContent = ""; msg.style.color = "";
+    if (v.length !== 6) return;
+    msg.textContent = "Menyemak..."; msg.style.color = "#64748B";
+    checkInvite(v).then(function (name) {
+      if (name) { msg.innerHTML = "✓ Syarikat: <b>" + esc(name) + "</b> — buka app & daftar dengan kod ini"; msg.style.color = "#16A34A"; }
+      else if (name === null) { msg.textContent = "✗ Kod tidak sah"; msg.style.color = "#DC2626"; }
+      else { msg.textContent = "Tak dapat semak sekarang — teruskan daftar dalam app"; msg.style.color = "#64748B"; }
+    });
+  };
+</script>
+</body>
+</html>
