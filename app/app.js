@@ -130,6 +130,13 @@
     const t = (m) => (m >= 1440 ? "12:00 malam" : `${pad(Math.floor(m / 60))}:${pad(m % 60)}`);
     return { start: st, label: labels.join(" + "), time: `${t(st)}–${t(en)}`, start_txt: t(st), stations, notes: w.map((r) => r.note).filter(Boolean) };
   }
+  // Rehat hanya untuk staf dua syif? (tetapan syarikat). Tiada jadual → ikut biasa
+  const canBreak = (rs) => {
+    if (!S.settings || !S.settings.break_double_only) return true;
+    const w = (rs || []).filter((r) => !r.off);
+    if (!w.length) return true;
+    return new Set(w.map((r) => r.shift)).size >= 2;
+  };
   const dayTxt = (rs) => { const d = dayShift(rs); return d ? `${d.label} ${d.time}` : ""; };
   const normName = (n) => String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const IGNORE_NAME = /^(pt|p t|part ?time|kosong|tiada|nil)$/i;
@@ -674,11 +681,12 @@
     const now = new Date();
     let rows = [];
     try {
-      const [r, st] = await guard(() => Promise.all([
+      const [r, st, sc] = await guard(() => Promise.all([
         fetchAttendance({ from: addDays(startOfDay(now), -30), userId: S.me.id, limit: 500 }),
         S.sb.select("companies", `id=eq.${S.me.company_id}&select=*`),   // sentiasa ambil tetapan terkini dari HR
+        fetchSchedules(startOfDay(now), startOfDay(now), S.me.id).catch(() => []),
       ]));
-      rows = r;
+      rows = r; S.mySchedToday = sc || [];
       if (st && st[0]) S.settings = st[0];
       if (isLockedForMe()) return renderLocked();
     } catch (_) { el.innerHTML = `<div class="empty">Tak dapat muat rekod. <br><br><button class="btn sm soft" id="pa-re">Cuba lagi</button></div>`; $("#pa-re").onclick = () => renderPunchArea(el); return; }
@@ -723,11 +731,13 @@
         <div class="status ${banner.c}" id="st-box">${banner.ic}<div class="grow"><b>${banner.t}</b><div id="st-sub">${banner.s}</div></div>
           ${state === "work" || state === "break" ? `<div class="st-count"><div class="l" id="st-cl"></div><div class="n" id="st-cn">--:--:--</div></div>` : ""}</div>
         <div class="clock"><div class="t" id="clk">${fmtTime(now, true)}</div><div class="d">${fmtDate(now)}</div></div>
-        ${state === "work" ? `
+        ${state === "work" ? (canBreak(S.mySchedToday) ? `
           <div class="act2">
             <button class="act act-brk" id="act-brk">${I.cup}<b>Mula Rehat</b></button>
             <button class="act act-out" id="act-out">${I.out}<b>Tamat Kerja</b></button>
-          </div>`
+          </div>` : `
+          <div class="act2" style="grid-template-columns:1fr"><button class="act act-out" id="act-out">${I.out}<b>Tamat Kerja</b></button></div>
+          <p class="center small muted" style="margin:8px 0 0">Syif tunggal hari ini — tiada waktu rehat</p>`)
         : `<div class="punch-wrap"><button class="punch ${state === "break" ? "brk" : ""}" id="punch-btn">${I.fp}<b>${state === "break" ? "Tamat Rehat" : "Mula Kerja"}</b></button></div>
 `}
         ${state === "work" && monitorOn() ? `<p class="center small" style="margin:10px 0 0;color:var(--brand)">📍 Lokasi dipantau — keluar kawasan lebih ${awayMin()} minit perlu tunjuk sebab</p>` : ""}
@@ -1315,7 +1325,8 @@
         : `<div class="badge b-ok" style="margin-top:6px">Rehat hari ini ${Math.round(m)} / ${breakLimit()} minit</div>`;
     }
     const btn = (t, ic, label, cls) => `<button class="k-act ${cls}" data-t="${t}">${ic}<b>${label}</b></button>`;
-    const acts = state === "work" ? btn("break_out", I.cup, "Mula Rehat", "ka-brk") + btn("out", I.out, "Tamat Kerja", "ka-out")
+    const brkOk = canBreak(S.kiosk.sched.get(p.id));
+    const acts = state === "work" ? (brkOk ? btn("break_out", I.cup, "Mula Rehat", "ka-brk") : "") + btn("out", I.out, "Tamat Kerja", "ka-out")
       : state === "break" ? btn("break_in", I.fp, "Tamat Rehat", "ka-brk")
       : btn("in", I.fp, "Mula Kerja", "ka-in");
     openModal(`<div class="center">
@@ -1325,6 +1336,7 @@
         ${kSchedTxt(p.id) ? `<div class="k-today"><small>Jadual hari ini</small>${kSchedTxt(p.id)}</div>` : ""}
       </div>
       <div class="k-acts">${acts}</div>
+      ${state === "work" && !brkOk ? `<p class="center small muted" style="margin:8px 0 0">Syif tunggal hari ini — tiada waktu rehat</p>` : ""}
       <button class="btn ghost mt" id="kp-x">Bukan saya</button>`);
     $("#kp-x").onclick = closeModal;
     const idle = setTimeout(() => { if ($("#kp-x")) closeModal(); }, 45000);
@@ -1847,7 +1859,7 @@
         <button class="btn" id="jd-up">📄 Upload jadual PDF</button>
         <input type="file" id="jd-file" accept="application/pdf,.pdf" multiple hidden />
         <p class="small muted" style="margin:8px 0 0">Boleh pilih fail <b>siang &amp; malam</b> sekali gus. PDF mesti dari Excel / Google Sheets (bukan gambar atau scan).</p>
-        <div class="flex between small" style="margin-top:10px"><span>⏰ ${sh.map((x) => `${esc(x.label)} ${hm(x.start)}–${endTxt(x.end)}`).join(" · ")}</span><button class="btn sm soft" id="jd-shift">Ubah</button></div>
+        <div class="flex between small" style="margin-top:10px"><span>⏰ ${sh.map((x) => `${esc(x.label)} ${hm(x.start)}–${endTxt(x.end)}`).join(" · ")}${S.settings.break_double_only ? `<br>☕ Rehat ${breakLimit()} minit untuk dua syif sahaja` : ""}</span><button class="btn sm soft" id="jd-shift">Ubah</button></div>
       </div>
       <div class="wk-nav"><button id="jd-prev">‹</button><div><b>${mon.getDate()} ${BULAN[mon.getMonth()]} – ${sun.getDate()} ${BULAN[sun.getMonth()]} ${sun.getFullYear()}</b><small>${rows.length ? `${new Set(rows.filter((r) => !r.off).map((r) => r.user_id || r.name)).size} staf dalam jadual` : "Tiada jadual"}</small></div><button id="jd-next">›</button></div>
       ${unl.length ? `<button class="alert a-amber" id="jd-unl" style="width:100%;margin-bottom:12px">⚠️ ${unl.length} nama belum ada dalam senarai staf — tekan untuk tambah</button>` : ""}
@@ -1892,11 +1904,14 @@
       ${sh.map((x, i) => `<div class="card mt" style="background:var(--bg);box-shadow:none"><label class="f" style="margin-top:0">Nama syif</label><input class="in" id="sh-l${i}" value="${esc(x.label)}" />
         <div class="grid2"><div><label class="f">Mula</label><input class="in" type="time" id="sh-s${i}" value="${hm(x.start)}" /></div><div><label class="f">Tamat</label><input class="in" type="time" id="sh-e${i}" value="${hm(x.end)}" /></div></div></div>`).join("")}
       <p class="small muted">Tamat 00:00 = 12 tengah malam. Masa baharu digunakan untuk jadual yang diupload selepas ini.</p>
+      <div class="flex between mt"><div><b>Rehat untuk dua syif sahaja</b><div class="small muted">Staf satu syif tiada waktu rehat. Staf dua syif (cth. 08:00–12:00 malam) dapat rehat ${breakLimit()} minit.</div></div>
+        <label class="switch"><input type="checkbox" id="sh-bdo" ${S.settings.break_double_only ? "checked" : ""}/><span></span></label></div>
       <div class="grid2 mt"><button class="btn ghost" id="sh-x">Batal</button><button class="btn" id="sh-go">Simpan</button></div>`);
     $("#sh-x").onclick = closeModal;
     $("#sh-go").onclick = async () => {
       const next = sh.map((x, i) => ({ key: x.key, label: $(`#sh-l${i}`).value.trim() || x.label, start: $(`#sh-s${i}`).value || x.start, end: $(`#sh-e${i}`).value || x.end }));
-      try { await guard(() => S.sb.update("companies", `id=eq.${S.me.company_id}`, { shifts: next })); S.settings.shifts = next; toast("Disimpan", "ok"); closeModal(); done(); } catch (_) {}
+      const bdo = $("#sh-bdo").checked;
+      try { await guard(() => S.sb.update("companies", `id=eq.${S.me.company_id}`, { shifts: next, break_double_only: bdo })); S.settings.shifts = next; S.settings.break_double_only = bdo; toast("Disimpan", "ok"); closeModal(); done(); } catch (_) {}
     };
   }
 
