@@ -1516,47 +1516,52 @@
     const people = peopleAll.filter((p) => p.role !== "admin" || rows.some((r) => r.user_id === p.id));
     const sum = summarize(rows);
     const byUser = new Map(sum.map((g) => [g.user_id, g]));
-    const total = people.length;
-    const present = people.filter((p) => byUser.get(p.id)?.in).length;
-    const working = sum.filter((g) => g.openIn && !g.onBreak).length;
-    const onBreak = sum.filter((g) => g.onBreak).length;
-    const done = sum.filter((g) => g.out && !g.openIn && !g.onBreak).length;
-    const offN = people.filter((p) => !byUser.get(p.id)?.in && (schBy.get(p.id) || []).some((r) => r.off)).length;
-    const absent = total - present - offN;
-    const overBreak = sum.filter((g) => g.breakOver).length;
-    const awayN = (away || []).length;
-    const pct = total ? present / total : 0;
-    const R = 46, C = 2 * Math.PI * R;
-
+    const hasSch = !!(sch && sch.length);
     const statusOf = (p) => {
       const g = byUser.get(p.id);
       if (!g || !g.in) {
         const rs = schBy.get(p.id) || [];
-        if (rs.some((r) => r.off)) return { k: "off", t: "Cuti (jadual)", tm: "" };
+        if (rs.some((r) => r.off)) return { k: "off", t: "Cuti", tm: "" };
         const w = rs.filter((r) => r.start_time).sort((a, b) => minutesOf(a.start_time) - minutesOf(b.start_time))[0];
         if (w) return minutesOf(w.start_time) <= nowM
-          ? { k: "late", t: `Belum punch · ${shiftOf(w.shift).label} mula ${hm(w.start_time)}`, tm: "" }
-          : { k: "absent", t: `Masuk ${hm(w.start_time)} (${shiftOf(w.shift).label})`, tm: "" };
-        return { k: "absent", t: rs.length || !sch || !sch.length ? "Belum hadir" : "Belum hadir · tiada dalam jadual", tm: "" };
+          ? { k: "late", t: `${shiftOf(w.shift).label} ${hm(w.start_time)}`, tm: `+${fmtDur(nowM - minutesOf(w.start_time))}` }
+          : { k: "soon", t: `${shiftOf(w.shift).label} ${hm(w.start_time)}`, tm: "" };
+        return { k: hasSch ? "none" : "absent", t: "Belum hadir", tm: "" };
       }
       if (g.onBreak) return { k: g.breakOver ? "over" : "break", t: `Rehat ${fmtDur((Date.now() - g.breakStart) / 60000)}`, tm: fmtTime(g.breakStart) };
-      if (g.openIn) return { k: "work", t: `Bekerja sejak ${fmtTime(g.openIn)}`, tm: fmtTime(new Date(g.in.ts)) };
-      return { k: "done", t: `Tamat ${g.out ? fmtTime(new Date(g.out.ts)) : ""} · ${fmtDur(g.minutes)}`, tm: fmtTime(new Date(g.in.ts)) };
+      if (g.openIn) return { k: "work", t: "Bekerja", tm: fmtTime(g.openIn) };
+      return { k: "done", t: `Tamat · ${fmtDur(g.minutes)}`, tm: g.out ? fmtTime(new Date(g.out.ts)) : "" };
     };
-    const order = { over: 0, late: 1, work: 2, break: 3, done: 4, absent: 5, off: 6 };
-    const list = people.map((p) => ({ p, st: statusOf(p) })).sort((a, b) => order[a.st.k] - order[b.st.k] || a.p.name.localeCompare(b.p.name));
+    const all = people.map((p) => ({ p, st: statusOf(p) })).filter((x) => x.st.k !== "none");   // tiada jadual & tiada punch → sembunyi
+    const cnt = (...ks) => all.filter((x) => ks.includes(x.st.k)).length;
+    const present = cnt("work", "break", "over", "done");
+    const total = all.filter((x) => x.st.k !== "off").length;
+    const working = cnt("work"), onBreak = cnt("break", "over"), done = cnt("done");
+    const late = cnt("late"), absent = cnt("absent");
+    const overBreak = cnt("over");
+    const awayN = (away || []).length;
+    const pct = total ? present / total : 0;
+    const R = 46, C = 2 * Math.PI * R;
+    // kumpulan (satu dipaparkan pada satu masa)
+    const SEG = [
+      ["late", "Belum punch", ["late"]], ["absent", "Belum hadir", ["absent"]], ["work", "Bekerja", ["work", "over", "break"]],
+      ["soon", "Akan masuk", ["soon"]], ["done", "Tamat", ["done"]], ["off", "Cuti", ["off"]],
+    ].map(([k, l, ks]) => ({ k, l, ks, n: cnt(...ks) })).filter((x) => x.n);
+    if (!SEG.some((x) => x.k === S.dashSeg)) S.dashSeg = (SEG[0] || {}).k;
+    const seg = SEG.find((x) => x.k === S.dashSeg);
+    const list = seg ? all.filter((x) => seg.ks.includes(x.st.k)).sort((a, b) => a.p.name.localeCompare(b.p.name)) : [];
 
     el.innerHTML = `
       <div class="dash-card">
         <div class="ring">
           <svg viewBox="0 0 110 110"><circle cx="55" cy="55" r="${R}" class="ring-bg"/><circle cx="55" cy="55" r="${R}" class="ring-fg" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}"/></svg>
-          <div class="ring-txt"><b>${present}<small>/${total}</small></b><span>hadir</span></div>
+          <div class="ring-txt"><b>${present}<small>/${total}</small></b><span>${hasSch ? "bertugas" : "hadir"}</span></div>
         </div>
         <div class="dash-stats">
           <div><i class="dot-g"></i><b>${working}</b><span>Bekerja</span></div>
           <div><i class="dot-y"></i><b>${onBreak}</b><span>Rehat</span></div>
           <div><i class="dot-b"></i><b>${done}</b><span>Tamat</span></div>
-          <div><i class="dot-x"></i><b>${absent}</b><span>Belum</span></div>
+          <div><i class="${hasSch ? "dot-o" : "dot-x"}"></i><b>${hasSch ? late : absent}</b><span>${hasSch ? "Belum punch" : "Belum"}</span></div>
         </div>
       </div>
 
@@ -1566,14 +1571,16 @@
         ${awayN ? `<button class="alert a-amber" data-go="away">📍 ${awayN} keluar kawasan</button>` : ""}
       </div>` : ""}
 
-      <div class="sec-title flex between"><span>Status pekerja hari ini</span><span class="live"><i></i>Langsung · ${fmtTime(new Date())}</span></div>
-      <div class="plist">${list.length ? list.map(({ p, st }) => `
+      <div class="sec-title flex between"><span>Hari ini</span><span class="live"><i></i>Langsung · ${fmtTime(new Date())}</span></div>
+      ${SEG.length ? `<div class="dseg">${SEG.map((x) => `<button data-s="${x.k}" class="ds-${x.k} ${x.k === S.dashSeg ? "on" : ""}">${x.l}<b>${x.n}</b></button>`).join("")}</div>` : ""}
+      <div class="plist sm">${list.length ? list.map(({ p, st }) => `
         <div class="prow" data-u="${p.id}">
           <div class="avatar av-${st.k}">${esc(initials(p.name))}</div>
-          <div class="grow"><div class="t1">${esc(p.name)}</div><div class="t2"><i class="sd sd-${st.k}"></i>${esc(st.t)}</div></div>
-          <div class="pt">${st.tm ? `<b>${st.tm}</b><small>masuk</small>` : ""}</div>
-        </div>`).join("") : `<div class="empty">Belum ada pekerja. Pergi ke tab <b>Pekerja</b> untuk kongsi link jemputan.</div>`}</div>`;
+          <div class="grow t1">${esc(p.name)}</div>
+          <div class="pst"><span>${esc(st.t)}</span>${st.tm ? `<b class="${st.k === "late" ? "late" : ""}">${esc(st.tm)}</b>` : ""}</div>
+        </div>`).join("") : `<div class="empty">${people.length ? "Tiada rekod hari ini." : "Belum ada pekerja. Pergi ke tab <b>Pekerja</b> untuk kongsi link jemputan."}</div>`}</div>`;
 
+    $$(".dseg button", el).forEach((b) => (b.onclick = () => { S.dashSeg = b.dataset.s; adminToday(el, true); }));
     $$(".alert", el).forEach((b) => (b.onclick = () => { if (b.dataset.go === "away") S.amaranSeg = "away"; else if (b.dataset.go === "breaks") S.amaranSeg = "rehat"; navPush(b.dataset.go === "away" ? "breaks" : b.dataset.go); }));
     $$(".prow[data-u]", el).forEach((it) => (it.onclick = () => {
       const g = byUser.get(it.dataset.u);
