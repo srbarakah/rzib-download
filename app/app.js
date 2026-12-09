@@ -118,6 +118,19 @@
   const hm = (t) => (t ? String(t).slice(0, 5) : "");
   const endTxt = (t) => (hm(t) === "00:00" ? "12:00 malam" : hm(t));
   const shiftTxt = (r) => `${shiftOf(r.shift).label} ${hm(r.start_time)}–${endTxt(r.end_time)}`;
+  // Gabung syif dalam satu hari (cth. Siang + Malam = 08:00 – 12:00 malam, satu tempoh kerja)
+  const endMin = (t) => { const m = minutesOf(t); return m === 0 ? 1440 : m; };
+  function dayShift(rs) {
+    const w = (rs || []).filter((r) => !r.off && r.start_time);
+    if (!w.length) return null;
+    const st = w.reduce((a, r) => Math.min(a, minutesOf(r.start_time)), 1440);
+    const en = w.reduce((a, r) => Math.max(a, endMin(r.end_time)), 0);
+    const labels = [...new Set(w.sort((a, b) => minutesOf(a.start_time) - minutesOf(b.start_time)).map((r) => shiftOf(r.shift).label))];
+    const stations = [...new Set(w.map((r) => r.station).filter(Boolean))];
+    const t = (m) => (m >= 1440 ? "12:00 malam" : `${pad(Math.floor(m / 60))}:${pad(m % 60)}`);
+    return { start: st, label: labels.join(" + "), time: `${t(st)}–${t(en)}`, start_txt: t(st), stations, notes: w.map((r) => r.note).filter(Boolean) };
+  }
+  const dayTxt = (rs) => { const d = dayShift(rs); return d ? `${d.label} ${d.time}` : ""; };
   const normName = (n) => String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const IGNORE_NAME = /^(pt|p t|part ?time|kosong|tiada|nil)$/i;
   const weekStart = (d) => addDays(startOfDay(d), -((d.getDay() + 6) % 7));
@@ -838,7 +851,8 @@
       const d = addDays(mon, i), k = dateKey(d);
       const rs = rows.filter((r) => r.work_date === k);
       const off = rs.some((r) => r.off), work = rs.filter((r) => !r.off);
-      const txt = off ? '<span class="badge b-warn">Cuti</span>' : work.length ? work.map((r) => `<div><b>${esc(shiftTxt(r))}</b>${r.station ? ` · ${esc(r.station)}` : ""}${r.note ? ` <span class="muted">(${esc(r.note)})</span>` : ""}</div>`).join("") : '<span class="muted">—</span>';
+      const ds = dayShift(work);
+      const txt = off ? '<span class="badge b-warn">Cuti</span>' : ds ? `<div><b>${esc(ds.time)}</b> <span class="muted">${esc(ds.label)}</span></div>${ds.stations.length ? `<div class="muted">${esc(ds.stations.join(", "))}${ds.notes.length ? ` (${esc(ds.notes.join(", "))})` : ""}</div>` : ""}` : '<span class="muted">—</span>';
       return `<div class="item ${k === today ? "sched-today" : ""}"><div style="width:62px;flex:none"><b>${HARI[d.getDay()].slice(0, 3)}</b><div class="small muted">${d.getDate()} ${BULAN[d.getMonth()]}</div></div><div class="grow small">${txt}</div></div>`;
     }).join("")}</div>`;
   }
@@ -1256,7 +1270,9 @@
     const rs = ((S.kiosk && S.kiosk.sched.get(uid)) || []).slice().sort((a, b) => minutesOf(a.start_time) - minutesOf(b.start_time));
     if (!rs.length) return "";
     if (rs.some((r) => r.off)) return `<div class="k-sch off">Cuti hari ini</div>`;
-    return `<div class="k-sch">${rs.map((r) => esc(short ? `${shiftOf(r.shift).label} ${hm(r.start_time)}` : `${shiftTxt(r)}${r.station ? " · " + r.station : ""}`)).join(short ? " + " : "<br>")}</div>`;
+    const d = dayShift(rs);
+    if (!d) return "";
+    return `<div class="k-sch">${short ? esc(d.time) : `${esc(d.label)} · <b>${esc(d.time)}</b>${d.stations.length ? "<br>" + esc(d.stations.join(", ")) : ""}`}</div>`;
   }
 
   function kioskMenu() {
@@ -1537,10 +1553,10 @@
       if (!g || !g.in) {
         const rs = schBy.get(p.id) || [];
         if (rs.some((r) => r.off)) return { k: "off", t: "Cuti", tm: "" };
-        const w = rs.filter((r) => r.start_time).sort((a, b) => minutesOf(a.start_time) - minutesOf(b.start_time))[0];
-        if (w) return minutesOf(w.start_time) <= nowM
-          ? { k: "late", t: `${shiftOf(w.shift).label} ${hm(w.start_time)}`, tm: `+${fmtDur(nowM - minutesOf(w.start_time))}` }
-          : { k: "soon", t: `${shiftOf(w.shift).label} ${hm(w.start_time)}`, tm: "" };
+        const d = dayShift(rs);
+        if (d) return d.start <= nowM
+          ? { k: "late", t: `${d.label} ${d.start_txt}`, tm: `+${fmtDur(nowM - d.start)}` }
+          : { k: "soon", t: `${d.label} ${d.time}`, tm: "" };
         return { k: hasSch ? "none" : "absent", t: "Belum hadir", tm: "" };
       }
       if (g.onBreak) return { k: g.breakOver ? "over" : "break", t: `Rehat ${fmtDur((Date.now() - g.breakStart) / 60000)}`, tm: fmtTime(g.breakStart) };
@@ -1822,7 +1838,7 @@
       };
       body = `<div class="card" style="padding:8px 4px"><table class="jd-grid"><thead><tr><th></th>${[0, 1, 2, 3, 4, 5, 6].map((i) => `<th>${HARI[addDays(mon, i).getDay()].slice(0, 2)}<br><small>${addDays(mon, i).getDate()}</small></th>`).join("")}</tr></thead>
         <tbody>${list.map(([k, w]) => `<tr data-w="${esc(k)}"><td class="jd-who ${w.linked ? "" : "nm-x"}">${esc(w.name)}</td>${[0, 1, 2, 3, 4, 5, 6].map((i) => cell(w.rs.filter((r) => r.work_date === dateKey(addDays(mon, i))))).join("")}</tr>`).join("")}</tbody></table>
-        <p class="small muted" style="margin:8px 8px 4px">${sh.map((x) => `<b>${esc(x.label[0])}</b> = ${esc(x.label)} ${hm(x.start)}–${endTxt(x.end)}`).join(" · ")} · <b>C</b> = Cuti · tekan nama untuk butiran</p></div>`;
+        <p class="small muted" style="margin:8px 8px 4px">${sh.map((x) => `<b>${esc(x.label[0])}</b> = ${esc(x.label)} ${hm(x.start)}–${endTxt(x.end)}`).join(" · ")} · <b>S+M</b> = dua syif ${hm(sh[0].start)}–${endTxt(sh[sh.length - 1].end)} · <b>C</b> = Cuti · tekan nama untuk butiran</p></div>`;
       S.jWho = who;
     }
 
@@ -1861,7 +1877,7 @@
       openModal(`<h2>${esc(w.name)}</h2><p class="muted" style="margin:0 0 10px">${mon.getDate()} ${BULAN[mon.getMonth()]} – ${sun.getDate()} ${BULAN[sun.getMonth()]}</p>
         <div class="list">${[0, 1, 2, 3, 4, 5, 6].map((i) => { const d = addDays(mon, i), rs = w.rs.filter((r) => r.work_date === dateKey(d));
           return `<div class="item"><div style="width:62px;flex:none"><b>${HARI[d.getDay()].slice(0, 3)}</b><div class="small muted">${d.getDate()} ${BULAN[d.getMonth()]}</div></div><div class="grow small">${
-            rs.some((r) => r.off) ? '<span class="badge b-warn">Cuti</span>' : rs.length ? rs.map((r) => `<div><b>${esc(shiftTxt(r))}</b>${r.station ? " · " + esc(r.station) : ""}${r.note ? ` (${esc(r.note)})` : ""}</div>`).join("") : '<span class="muted">—</span>'}</div></div>`; }).join("")}</div>
+            rs.some((r) => r.off) ? '<span class="badge b-warn">Cuti</span>' : dayShift(rs) ? `<div><b>${esc(dayShift(rs).time)}</b> <span class="muted">${esc(dayShift(rs).label)}</span></div><div class="muted">${esc(dayShift(rs).stations.join(", "))}</div>` : '<span class="muted">—</span>'}</div></div>`; }).join("")}</div>
         <button class="btn ghost mt" id="jw-x">Tutup</button>`);
       $("#jw-x").onclick = closeModal;
     }));
