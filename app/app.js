@@ -1800,7 +1800,7 @@
         <div class="flex between small" style="margin-top:10px"><span>⏰ ${sh.map((x) => `${esc(x.label)} ${hm(x.start)}–${endTxt(x.end)}`).join(" · ")}</span><button class="btn sm soft" id="jd-shift">Ubah</button></div>
       </div>
       <div class="wk-nav"><button id="jd-prev">‹</button><div><b>${mon.getDate()} ${BULAN[mon.getMonth()]} – ${sun.getDate()} ${BULAN[sun.getMonth()]} ${sun.getFullYear()}</b><small>${rows.length ? `${new Set(rows.filter((r) => !r.off).map((r) => r.user_id || r.name)).size} staf dalam jadual` : "Tiada jadual"}</small></div><button id="jd-next">›</button></div>
-      ${unl.length ? `<button class="alert a-amber" id="jd-unl" style="width:100%;margin-bottom:12px">⚠️ ${unl.length} nama belum dipadankan dengan staf — tekan untuk padankan</button>` : ""}
+      ${unl.length ? `<button class="alert a-amber" id="jd-unl" style="width:100%;margin-bottom:12px">⚠️ ${unl.length} nama belum ada dalam senarai staf — tekan untuk tambah</button>` : ""}
       ${rows.length ? `<div class="seg" id="jd-view" style="margin-bottom:12px"><button data-v="day" class="${view === "day" ? "on" : ""}">Ikut hari</button><button data-v="staff" class="${view === "staff" ? "on" : ""}">Ikut staf</button></div>` : ""}
       ${body}
       ${rows.length ? `<button class="btn danger mt" id="jd-del">Padam jadual minggu ini</button>` : ""}`;
@@ -1821,7 +1821,7 @@
       }
       await saveAliases(map);
       toast("Padanan disimpan", "ok"); re();
-    });
+    }, new Map());
     $$(".jd-grid tr[data-w]").forEach((tr) => (tr.onclick = () => {
       const w = S.jWho.get(tr.dataset.w);
       openModal(`<h2>${esc(w.name)}</h2><p class="muted" style="margin:0 0 10px">${mon.getDate()} ${BULAN[mon.getMonth()]} – ${sun.getDate()} ${BULAN[sun.getMonth()]}</p>
@@ -1866,10 +1866,10 @@
     openModal(`<h2>Padankan nama</h2>
       <p class="muted" style="margin:0 0 8px">Pilih staf bagi setiap nama dalam jadual. Padanan akan <b>diingat</b> untuk minggu seterusnya.</p>
       ${un.length ? `<div class="sec-title" style="margin-top:6px;color:var(--err)">⚠️ Belum dipadankan (${un.length})</div>` : ""}
-      ${un.map((n, i) => `<div class="nmatch"><b>${esc(n)}</b><select class="in" data-n="${esc(n)}">${opts("")}</select></div>`).join("")}
+      ${un.map((n, i) => `<div class="nmatch"><b>${esc(n)}</b><select class="in" data-n="${esc(n)}">${opts(auto ? "__new" : "")}</select></div>`).join("")}
       ${ok.length ? `<details class="mt"><summary class="small" style="font-weight:700">✓ ${ok.length} nama dipadankan automatik (tekan untuk semak)</summary>
         ${ok.map((n) => `<div class="nmatch"><b>${esc(n)}</b><select class="in" data-n="${esc(n)}">${opts(auto.get(n) || "__skip")}</select></div>`).join("")}</details>` : ""}
-      <div class="grid2 mt"><button class="btn ghost" id="nm-x">Batal</button><button class="btn" id="nm-go">${auto ? "Simpan jadual" : "Simpan padanan"}</button></div>`);
+      <div class="grid2 mt"><button class="btn ghost" id="nm-x">Batal</button><button class="btn" id="nm-go">Simpan</button></div>`);
     $("#nm-x").onclick = closeModal;
     $("#nm-go").onclick = async () => {
       const b = $("#nm-go"); b.disabled = true; b.textContent = "Menyimpan...";
@@ -1940,14 +1940,17 @@
       openModal(`<div class="center"><div class="big-ico ok">${I.ok}</div><h2 style="margin:6px 0">Jadual berjaya dibaca</h2></div>
         <div class="card" style="background:var(--bg);box-shadow:none"><p class="small" style="margin:0">${sum}</p>
         <p class="small" style="margin:8px 0 0">${names.length} nama · ${entries.filter((e) => !e.off).length} slot kerja · ${entries.filter((e) => e.off).length} cuti</p>
-        <p class="small" style="margin:8px 0 0">${auto.size === names.length ? "✓ Semua nama dipadankan dengan staf" : `⚠️ <b>${names.length - auto.size}</b> nama perlu dipadankan`}</p></div>
+        ${auto.size ? `<p class="small" style="margin:8px 0 0">✓ ${auto.size} nama sudah ada dalam senarai staf</p>` : ""}
+        ${names.length > auto.size ? `<p class="small" style="margin:6px 0 0">➕ <b>${names.length - auto.size}</b> nama baharu akan <b>ditambah sebagai staf</b> secara automatik</p>` : ""}</div>
         <p class="small muted">Jadual sedia ada bagi syif &amp; tarikh yang sama akan diganti.</p>
-        <div class="grid2 mt"><button class="btn ghost" id="ji-x">Batal</button><button class="btn" id="ji-go">Seterusnya</button></div>`, () => res(false));
+        <button class="btn mt" id="ji-go">Simpan jadual</button>
+        <div class="grid2 mt"><button class="btn ghost" id="ji-x">Batal</button><button class="btn soft" id="ji-chk">Semak nama dulu</button></div>`, () => res(false));
       $("#ji-x").onclick = closeModal;
-      $("#ji-go").onclick = () => { S.onModalClose = null; closeModal(); res(true); };
-    }).then((go) => {
+      $("#ji-go").onclick = () => { S.onModalClose = null; closeModal(); res("auto"); };
+      $("#ji-chk").onclick = () => { S.onModalClose = null; closeModal(); res("check"); };
+    }).then(async (go) => {
       if (!go) return;
-      nameMatch(names, people, async (map) => {
+      const doSave = async (map) => {
         S.modalLocked = true;
         openModal(`<div class="center"><div class="spin"></div><h3>Menyimpan jadual...</h3></div>`, () => { S.modalLocked = false; });
         try {
@@ -1964,7 +1967,18 @@
           toast(`Jadual disimpan (${out.length} slot)`, "ok");
           done();
         } catch (e) { S.modalLocked = false; closeModal(); toast(e.message, "err"); }
-      }, auto);
+      };
+      if (go === "check") return nameMatch(names, people, doSave, auto);
+      // automatik: nama yang belum ada → tambah sebagai staf
+      const map = new Map(auto);
+      const fresh = names.filter((n) => !auto.has(n));
+      S.modalLocked = true;
+      openModal(`<div class="center"><div class="spin"></div><h3>Menambah ${fresh.length} staf baharu...</h3></div>`, () => { S.modalLocked = false; });
+      try {
+        for (const n of fresh) map.set(n, await S.sb.rpc("add_staff", { p_name: n, p_staff_no: "" }));
+      } catch (e) { S.modalLocked = false; closeModal(); return toast(e.message, "err"); }
+      S.modalLocked = false;
+      await doSave(map);
     });
   }
 
