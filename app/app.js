@@ -94,6 +94,13 @@
   // Pantau keluar kawasan semasa bekerja
   const monitorOn = () => !!(S.settings && S.settings.away_monitor && S.settings.office_lat != null && S.settings.office_lng != null);
   const awayMin = () => (S.settings && S.settings.away_minutes) || 5;
+  // Rehat = JUMLAH sehari (boleh pecah beberapa kali, bila-bila masa)
+  const breakAllow = () => Math.max(0, breakLimit() - (S.breakUsed || 0));
+  const breakUsedMin = (rows) => {   // jumlah rehat yang sudah selesai (minit)
+    let t = 0, o = null;
+    rows.forEach((r) => { if (r.type === "break_out" && !o) o = r; else if (r.type === "break_in" && o) { t += (new Date(r.ts) - new Date(o.ts)) / 60000; o = null; } });
+    return t;
+  };
   const breakGrace = () => (S.settings && S.settings.break_grace != null ? S.settings.break_grace : 10);
   const hms = (sec) => { sec = Math.max(0, Math.floor(sec)); return `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec / 60) % 60)}:${pad(sec % 60)}`; };
   const fmtHM = (min) => (min == null ? "" : `${Math.floor(min / 60)}:${pad(Math.round(min % 60) === 60 ? 59 : Math.round(min % 60))}`);
@@ -439,14 +446,14 @@
       g.openIn = open && g.date === dateKey(new Date()) ? open : null;   // sedang bekerja sekarang
       g.grossDone = mins;
       // rehat = pasangan keluar rehat → habis rehat (rehat yang belum tamat dikira hingga sekarang)
-      // setiap rehat dikira berasingan: had bermula dari saat tekan Mula Rehat
+      // had rehat ialah JUMLAH sehari: setiap rehat dapat baki daripada had
       let brk = 0, bOpenRow = null;
       g.breaks = [];
       for (const r of g.rows) {
         if (r.type === "break_out" && !bOpenRow) bOpenRow = r;
         else if (r.type === "break_in" && bOpenRow) {
           const m = (new Date(r.ts) - new Date(bOpenRow.ts)) / 60000;
-          g.breaks.push({ out: bOpenRow, in: r, min: m, over: Math.max(0, m - breakLimit()), reason: r.reason || "" });
+          g.breaks.push({ out: bOpenRow, in: r, min: m, over: Math.max(0, m - Math.max(0, breakLimit() - brk)), reason: r.reason || "" });
           brk += m; bOpenRow = null;
         }
       }
@@ -455,7 +462,7 @@
       g.breakStart = g.onBreak ? new Date(bOpenRow.ts) : null;
       if (g.onBreak) {
         const m = (Date.now() - g.breakStart) / 60000;
-        g.breaks.push({ out: bOpenRow, in: null, min: m, over: Math.max(0, m - breakLimit()), reason: "", ongoing: true });
+        g.breaks.push({ out: bOpenRow, in: null, min: m, over: Math.max(0, m - Math.max(0, breakLimit() - brk)), reason: "", ongoing: true });
         brk += m;
       }
       g.breakMin = g.breaks.length ? brk : null;
@@ -689,8 +696,9 @@
       if (r.type === "break_in") {
         const prev = todays.slice(0, i).reverse().find((x) => x.type === "break_out");
         if (prev) {
-          const m = (new Date(r.ts) - new Date(prev.ts)) / 60000, over = m > breakLimit();
-          extra = `<span class="badge ${over ? "b-err" : "b-ok"}">${Math.round(m)} minit${over ? " · lebih " + Math.round(m - breakLimit()) + "m" : ""}</span>`;
+          const m = (new Date(r.ts) - new Date(prev.ts)) / 60000;
+          const allow = Math.max(0, breakLimit() - breakUsedMin(todays.slice(0, todays.indexOf(prev)))), over = m > allow;
+          extra = `<span class="badge ${over ? "b-err" : "b-ok"}">${Math.round(m)} minit${over ? " · lebih " + Math.round(m - allow) + "m" : ""}</span>`;
         }
       }
       return `<div class="tl-item tl-${r.type}"><span class="tl-dot">${ICON[r.type]}</span><b>${fmtTime(new Date(r.ts))}</b><span>${TYPE[r.type].done}</span>${extra}
@@ -745,7 +753,7 @@
     };
     const tickBreak = () => {
       if (state !== "break" || !g || !g.breakStart) return;
-      const left = breakLimit() * 60 - (Date.now() - g.breakStart) / 1000;
+      const left = breakAllow() * 60 - (Date.now() - g.breakStart) / 1000;
       if (left > 300) setCount("Baki masa rehat", hms(left), "b-warn");
       else if (left > 0) setCount("⏰ Hampir tamat", hms(left), "b-warn pulse");
       else setCount("LEWAT — tekan Tamat Rehat", "+" + hms(-left), "b-err pulse");
@@ -771,6 +779,7 @@
       bar.className = m >= dailyMin() ? "done" : "";
       tx.innerHTML = m >= dailyMin() ? `<b style="color:var(--ok)">${fmtDur(m)} ✓</b>` : `${fmtDur(m)} · baki ${fmtDur(dailyMin() - m)}`;
     };
+    S.breakUsed = g ? g.breakDone : 0;
     tickWork();
     tickBreak();
     if (g && g.onBreak) scheduleBreakReminders(g.breakStart.getTime()); else S.breakStartedAt = null;
@@ -887,7 +896,7 @@
   function scheduleBreakReminders(startMs) {
     S.breakStartedAt = startMs;
     if (!isAndroid || !window.AndroidBridge.scheduleReminder) return;
-    const end = startMs + breakLimit() * 60000;
+    const end = startMs + breakAllow() * 60000;
     window.AndroidBridge.scheduleReminder(1, end - 5 * 60000, "⏰ Rehat tamat 5 minit lagi",
       `Masa rehat anda tamat pada ${fmtTime(new Date(end))}. Bersedia untuk tekan Tamat Rehat.`);
     window.AndroidBridge.scheduleReminder(2, end, "Masa rehat sudah tamat",
@@ -906,7 +915,7 @@
     // Habis rehat lewat > had + tempoh ihsan → wajib alasan
     let needReason = false;
     if (type === "break_in" && S.breakStartedAt) {
-      const lateMin = (Date.now() - S.breakStartedAt) / 60000 - breakLimit();
+      const lateMin = (Date.now() - S.breakStartedAt) / 60000 - breakAllow();
       needReason = lateMin > breakGrace();
       ctx.lateMin = Math.round(lateMin);
     }
@@ -1093,7 +1102,7 @@
       const i = steps.indexOf("why");
       show(i, `<div class="center"><div class="big-ico err">${I.lock}</div>
         <h3 style="margin:0 0 6px">Anda lewat ${ctx.lateMin} minit</h3>
-        <p class="muted" style="margin:0">Had rehat ${breakLimit()} minit. Sila nyatakan sebab anda lewat (tunjuk sebab).</p></div>
+        <p class="muted" style="margin:0">Had rehat ${breakLimit()} minit sehari. Sila nyatakan sebab anda lewat (tunjuk sebab).</p></div>
         <label class="f">Alasan</label>
         <textarea class="in" id="pf-why" rows="4" style="resize:none" placeholder="Cth: Kereta rosak, ke klinik, urusan bank...">${esc(ctx.reason || "")}</textarea>
         <button class="btn mt" id="pf-why-go">Teruskan</button>`);
@@ -1205,9 +1214,9 @@
       if (co && co[0]) S.settings = co[0];
       const sched = new Map();
       (sch || []).forEach((r) => { if (r.user_id) { if (!sched.has(r.user_id)) sched.set(r.user_id, []); sched.get(r.user_id).push(r); } });
-      const last = new Map();
-      rows.forEach((r) => last.set(r.user_id, r));
-      S.kiosk = { people, last, sched, day: dateKey(today) };
+      const last = new Map(), rowsBy = new Map();
+      rows.forEach((r) => { last.set(r.user_id, r); if (!rowsBy.has(r.user_id)) rowsBy.set(r.user_id, []); rowsBy.get(r.user_id).push(r); });
+      S.kiosk = { people, last, rowsBy, sched, day: dateKey(today) };
       drawKiosk();
     } catch (e) {
       if (e.status === 401) { await S.sb.signOut(); localStorage.removeItem(KIOSK_KEY); return renderKioskLogin(); }
@@ -1284,9 +1293,10 @@
     if (state === "done") info += ` · ${fmtTime(new Date(last.ts))}`;
     let over = "";
     if (state === "break") {
-      const m = Math.max(0, (Date.now() - new Date(last.ts)) / 60000);
-      over = m > breakLimit() ? `<div class="badge b-err" style="margin-top:6px">Rehat ${Math.round(m)} minit · lebih ${Math.round(m - breakLimit())}m</div>`
-        : `<div class="badge b-ok" style="margin-top:6px">Rehat ${Math.round(m)} / ${breakLimit()} minit</div>`;
+      const used = breakUsedMin(S.kiosk.rowsBy.get(p.id) || []);
+      const m = used + Math.max(0, (Date.now() - new Date(last.ts)) / 60000);
+      over = m > breakLimit() ? `<div class="badge b-err" style="margin-top:6px">Rehat hari ini ${Math.round(m)} minit · lebih ${Math.round(m - breakLimit())}m</div>`
+        : `<div class="badge b-ok" style="margin-top:6px">Rehat hari ini ${Math.round(m)} / ${breakLimit()} minit</div>`;
     }
     const btn = (t, ic, label, cls) => `<button class="k-act ${cls}" data-t="${t}">${ic}<b>${label}</b></button>`;
     const acts = state === "work" ? btn("break_out", I.cup, "Mula Rehat", "ka-brk") + btn("out", I.out, "Tamat Kerja", "ka-out")
@@ -1316,7 +1326,8 @@
     const ctx = {};
     let needReason = false;
     if (type === "break_in" && last && last.type === "break_out") {
-      const lateMin = (Date.now() - new Date(last.ts)) / 60000 - breakLimit();
+      const used = breakUsedMin((S.kiosk.rowsBy.get(p.id) || []).filter((r) => r.id !== last.id));
+      const lateMin = (Date.now() - new Date(last.ts)) / 60000 - Math.max(0, breakLimit() - used);
       needReason = lateMin > breakGrace();
       ctx.lateMin = Math.round(lateMin);
     }
@@ -1345,7 +1356,7 @@
       const i = steps.indexOf("why");
       show(i, `<div class="center"><div class="big-ico err">${I.lock}</div>
         <h3 style="margin:0 0 6px">Lewat ${ctx.lateMin} minit</h3>
-        <p class="muted" style="margin:0">Had rehat ${breakLimit()} minit. Sila nyatakan sebab lewat (tunjuk sebab).</p></div>
+        <p class="muted" style="margin:0">Had rehat ${breakLimit()} minit sehari. Sila nyatakan sebab lewat (tunjuk sebab).</p></div>
         <label class="f">Alasan</label>
         <textarea class="in" id="pf-why" rows="3" style="resize:none" placeholder="Cth: Kereta rosak, ke klinik, urusan bank..."></textarea>
         <button class="btn mt" id="pf-why-go">Teruskan</button>`);
@@ -1411,7 +1422,10 @@
           const late = t.getHours() * 60 + t.getMinutes() - minutesOf(st.work_start);
           note = late > 0 ? `<span class="badge b-warn">Lewat ${late} minit</span>` : `<span class="badge b-ok">Tepat masa</span>`;
         }
-        if (type === "break_out") note = `<span class="badge b-ok">Rehat ${breakLimit()} minit · tamat ${fmtTime(new Date(t.getTime() + breakLimit() * 60000))}</span>`;
+        if (type === "break_out") {
+          const left = Math.max(0, breakLimit() - breakUsedMin(S.kiosk.rowsBy.get(p.id) || []));
+          note = `<span class="badge ${left ? "b-ok" : "b-err"}">Baki rehat hari ini ${Math.round(left)} minit${left ? ` · tamat ${fmtTime(new Date(t.getTime() + left * 60000))}` : ""}</span>`;
+        }
         show(steps.length, `<div class="center"><div class="big-ico ok">${I.ok}</div>
           <h3 style="margin:0 0 2px">${TYPE[type].done} direkod</h3>
           <div class="muted">${esc(p.name)}</div>
@@ -1435,12 +1449,13 @@
   // ===================================================================
   // Navigasi HR: 4 tab harian + halaman dalam "Lagi"
   const TABS = [
-    ["today", "Utama", I.today],
+    ["today", "Utama", '<svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>'],
+    ["jadual", "Jadual", I.today],
     ["staff", "Pekerja", I.users],
     ["records", "Laporan", I.list],
     ["more", "Lagi", '<svg viewBox="0 0 24 24"><path d="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>'],
   ];
-  const SUBPAGES = { jadual: "Jadual Kerja", breaks: "Amaran", notices: "Notis kepada Pekerja", settings: "Tetapan" };
+  const SUBPAGES = { breaks: "Amaran", notices: "Notis kepada Pekerja", settings: "Tetapan" };
 
   function greet() {
     const h = new Date().getHours();
@@ -1473,7 +1488,7 @@
     const active = isSub ? "more" : tab;
     const tabs = `<nav class="tabs">${TABS.map(([k, l, ic]) => `<button data-t="${k}" class="${k === active ? "on" : ""}">${ic}<span>${l}</span>${k === "more" ? '<span class="tab-dot hidden" id="more-dot"></span>' : ""}</button>`).join("")}</nav>`;
     const co = S.settings.company_name || APP_NAME;
-    const titles = { today: `${greet()}, ${(S.me.name || "").split(" ")[0]}`, staff: "Pekerja", records: "Laporan", more: "Lagi", ...SUBPAGES };
+    const titles = { jadual: "Jadual Kerja", today: `${greet()}, ${(S.me.name || "").split(" ")[0]}`, staff: "Pekerja", records: "Laporan", more: "Lagi", ...SUBPAGES };
     shell({
       title: titles[tab], sub: co, body: `<div class="spin"></div>`, tabs,
       hero: tab === "today" ? fmtDate(new Date()) : "",
@@ -1594,7 +1609,6 @@
     const s = S.settings;
     el.innerHTML = `
       <div class="menu">
-        <button data-go="jadual"><span class="mi mi-green">${I.today}</span><div class="grow"><b>Jadual kerja</b><small>Upload PDF jadual siang/malam</small></div><i>›</i></button>
         <button data-go="breaks"><span class="mi mi-red">${I.cup}</span><div class="grow"><b>Amaran</b><small>Rehat lebih had &amp; keluar kawasan</small></div><i>›</i></button>
         <button data-go="notices"><span class="mi mi-blue">${I.bell}</span><div class="grow"><b>Notis kepada pekerja</b><small>Hantar pengumuman &amp; semak bacaan</small></div><i>›</i></button>
         <button data-go="settings"><span class="mi mi-gray">${I.cog}</span><div class="grow"><b>Tetapan</b><small>Lokasi, waktu kerja, rehat, pengesahan</small></div><i>›</i></button>
@@ -2514,10 +2528,10 @@
           <button data-v="1" class="${inclBreak() ? "on" : ""}">Termasuk rehat</button>
         </div>
         <p class="small muted" style="margin:8px 0 0" id="st-ib-txt"></p>`)}
-      ${grp("brk", I.cup, "Rehat", `Had ${breakLimit()} minit · alasan jika lewat ${breakGrace()} minit`, `
-        <label class="f" style="margin-top:0">Had masa rehat (minit)</label>
+      ${grp("brk", I.cup, "Rehat", `${breakLimit()} minit sehari · fleksibel · alasan jika lewat ${breakGrace()} minit`, `
+        <label class="f" style="margin-top:0">Jumlah rehat sehari (minit)</label>
         <input class="in" type="number" id="st-brk" min="5" value="${breakLimit()}" />
-        <p class="small muted" style="margin:8px 0 0">Pekerja dapat notifikasi 5 minit sebelum tamat. Rekod jadi merah jika melebihi had.</p>
+        <p class="small muted" style="margin:8px 0 0">Rehat fleksibel: pekerja boleh rehat bila-bila masa dan boleh pecah beberapa kali, asalkan jumlah sehari tidak melebihi had. Notifikasi 5 minit sebelum baki tamat.</p>
         <label class="f">Lewat lebih (minit) → wajib tulis alasan</label>
         <input class="in" type="number" id="st-grace" min="0" value="${breakGrace()}" />`)}
       ${grp("rep", I.list, "Laporan", closeDay() ? `Closing ${closeDay()} hb setiap bulan` : "Closing akhir bulan", `
