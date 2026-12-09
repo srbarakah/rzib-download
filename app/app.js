@@ -104,6 +104,22 @@
     break_in: { label: "Tamat Rehat", short: "TAMAT REHAT", done: "Tamat rehat" },
   };
 
+  // ---------- Jadual kerja ----------
+  const DEF_SHIFTS = [{ key: "siang", label: "Siang", start: "08:00", end: "18:00" }, { key: "malam", label: "Malam", start: "14:00", end: "00:00" }];
+  const SHIFTS = () => (S.settings && Array.isArray(S.settings.shifts) && S.settings.shifts.length ? S.settings.shifts : DEF_SHIFTS);
+  const shiftOf = (k) => SHIFTS().find((x) => x.key === k) || { key: k, label: k, start: null, end: null };
+  const hm = (t) => (t ? String(t).slice(0, 5) : "");
+  const endTxt = (t) => (hm(t) === "00:00" ? "12:00 malam" : hm(t));
+  const shiftTxt = (r) => `${shiftOf(r.shift).label} ${hm(r.start_time)}–${endTxt(r.end_time)}`;
+  const normName = (n) => String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const IGNORE_NAME = /^(pt|p t|part ?time|kosong|tiada|nil)$/i;
+  const weekStart = (d) => addDays(startOfDay(d), -((d.getDay() + 6) % 7));
+  async function fetchSchedules(from, to, userId) {
+    let q = `select=*&work_date=gte.${dateKey(from)}&work_date=lte.${dateKey(to)}&order=work_date.asc,shift.asc&limit=10000`;
+    if (userId) q += `&user_id=eq.${userId}`;
+    return S.sb.select("schedules", q);
+  }
+
   function deviceId() {
     if (isAndroid) return window.AndroidBridge.deviceId();
     let id = localStorage.getItem("srk_web_device");
@@ -716,8 +732,10 @@
           <div id="loc-res" class="small muted" style="margin-top:10px">Tekan Semak untuk lihat jarak anda dari pejabat.</div>`
         : `<div class="small muted center">⚠️ Lokasi pejabat belum ditetapkan oleh HR — punch dibenarkan dari mana-mana.</div>`}
       </div>
+      <div id="my-sched"></div>
       <div class="sec-title">Sejarah 30 hari</div>
       <div id="hist"></div>`;
+    renderMySchedule($("#my-sched"));
 
     const setCount = (label, val, cls) => {
       const l = $("#st-cl"), n = $("#st-cn"), box = $("#st-box");
@@ -798,6 +816,22 @@
             <div class="times"><b>${d.in ? fmtTime(new Date(d.in.ts)) : "--:--"}</b> → <b>${d.out ? fmtTime(new Date(d.out.ts)) : "--:--"}</b><div class="muted">${fmtDur(d.minutes)} kerja</div></div>
           </div>`).join("")}</div>`
       : `<div class="list"><div class="empty">Belum ada rekod.</div></div>`;
+  }
+
+  async function renderMySchedule(box) {
+    if (!box) return;
+    const mon = weekStart(new Date());
+    let rows;
+    try { rows = await fetchSchedules(mon, addDays(mon, 6), S.me.id); } catch (_) { return; }
+    if (!rows || !rows.length || !box.isConnected) return;
+    const today = dateKey(new Date());
+    box.innerHTML = `<div class="sec-title">Jadual saya minggu ini</div><div class="list">${[0, 1, 2, 3, 4, 5, 6].map((i) => {
+      const d = addDays(mon, i), k = dateKey(d);
+      const rs = rows.filter((r) => r.work_date === k);
+      const off = rs.some((r) => r.off), work = rs.filter((r) => !r.off);
+      const txt = off ? '<span class="badge b-warn">Cuti</span>' : work.length ? work.map((r) => `<div><b>${esc(shiftTxt(r))}</b>${r.station ? ` · ${esc(r.station)}` : ""}${r.note ? ` <span class="muted">(${esc(r.note)})</span>` : ""}</div>`).join("") : '<span class="muted">—</span>';
+      return `<div class="item ${k === today ? "sched-today" : ""}"><div style="width:62px;flex:none"><b>${HARI[d.getDay()].slice(0, 3)}</b><div class="small muted">${d.getDate()} ${BULAN[d.getMonth()]}</div></div><div class="grow small">${txt}</div></div>`;
+    }).join("")}</div>`;
   }
 
   // ===================================================================
@@ -1162,15 +1196,18 @@
   async function kioskLoad() {
     const today = startOfDay(new Date());
     try {
-      const [people, rows, co] = await Promise.all([
+      const [people, rows, co, sch] = await Promise.all([
         S.sb.select("profiles", "active=eq.true&role=eq.staff&select=id,name,staff_no&order=name.asc"),
         S.sb.select("attendance", `select=id,user_id,type,ts&ts=gte.${encodeURIComponent(today.toISOString())}&order=ts.asc&limit=5000`),
         S.sb.select("companies", `id=eq.${S.me.company_id}&select=*`),
+        fetchSchedules(today, today).catch(() => []),
       ]);
       if (co && co[0]) S.settings = co[0];
+      const sched = new Map();
+      (sch || []).forEach((r) => { if (r.user_id) { if (!sched.has(r.user_id)) sched.set(r.user_id, []); sched.get(r.user_id).push(r); } });
       const last = new Map();
       rows.forEach((r) => last.set(r.user_id, r));
-      S.kiosk = { people, last, day: dateKey(today) };
+      S.kiosk = { people, last, sched, day: dateKey(today) };
       drawKiosk();
     } catch (e) {
       if (e.status === 401) { await S.sb.signOut(); localStorage.removeItem(KIOSK_KEY); return renderKioskLogin(); }
@@ -1188,9 +1225,16 @@
       const st = K_STATE[kState(S.kiosk.last.get(p.id))];
       return `<button class="k-card" data-u="${p.id}"><div class="avatar">${esc(initials(p.name))}</div>
         <div class="k-name">${esc(p.name)}</div>${p.staff_no ? `<div class="k-no">${esc(p.staff_no)}</div>` : ""}
-        <div class="k-st ${st.c}"><i></i>${st.t}</div></button>`;
+        <div class="k-st ${st.c}"><i></i>${st.t}</div>${kSchedTxt(p.id, true)}</button>`;
     }).join("") : `<div class="empty" style="grid-column:1/-1">${S.kiosk.people.length ? "Nama tidak dijumpai." : "Belum ada staf. HR boleh tambah staf dalam app ClockIn HR → tab Pekerja."}</div>`;
     $$(".k-card", g).forEach((b) => (b.onclick = () => kioskPerson(S.kiosk.people.find((p) => p.id === b.dataset.u))));
+  }
+
+  function kSchedTxt(uid, short) {
+    const rs = (S.kiosk && S.kiosk.sched.get(uid)) || [];
+    if (!rs.length) return "";
+    if (rs.some((r) => r.off)) return `<div class="k-sch off">Cuti hari ini</div>`;
+    return `<div class="k-sch">${rs.map((r) => esc(short ? `${shiftOf(r.shift).label} ${hm(r.start_time)}` : `${shiftTxt(r)}${r.station ? " · " + r.station : ""}`)).join(short ? " + " : "<br>")}</div>`;
   }
 
   function kioskMenu() {
@@ -1239,6 +1283,7 @@
         <div class="avatar k-big">${esc(initials(p.name))}</div>
         <h2 style="margin:10px 0 2px">${esc(p.name)}</h2>
         <div class="k-st ${st.c}" style="justify-content:center"><i></i>${esc(info)}</div>${over}
+        ${kSchedTxt(p.id) ? `<div class="k-today"><small>Jadual hari ini</small>${kSchedTxt(p.id)}</div>` : ""}
       </div>
       <div class="k-acts">${acts}</div>
       <button class="btn ghost mt" id="kp-x">Bukan saya</button>`);
@@ -1382,7 +1427,7 @@
     ["records", "Laporan", I.list],
     ["more", "Lagi", '<svg viewBox="0 0 24 24"><path d="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>'],
   ];
-  const SUBPAGES = { breaks: "Amaran", notices: "Notis kepada Pekerja", settings: "Tetapan" };
+  const SUBPAGES = { jadual: "Jadual Kerja", breaks: "Amaran", notices: "Notis kepada Pekerja", settings: "Tetapan" };
 
   function greet() {
     const h = new Date().getHours();
@@ -1425,7 +1470,7 @@
     $$(".tabs button").forEach((b) => (b.onclick = () => navTab(b.dataset.t)));
     if ($("#t-refresh")) $("#t-refresh").onclick = () => { const b = $("#t-refresh"); b.classList.add("spinning"); adminToday($("#content"), true).finally(() => b.classList.remove("spinning")); };
     const c = $("#content");
-    ({ today: adminToday, staff: adminStaff, records: adminRecords, more: adminMore, breaks: adminBreaks, notices: adminNotices, settings: adminSettings })[tab](c);
+    ({ today: adminToday, staff: adminStaff, records: adminRecords, more: adminMore, breaks: adminBreaks, notices: adminNotices, settings: adminSettings, jadual: adminJadual })[tab](c);
   }
 
   async function updatePendingDot() {
@@ -1447,10 +1492,14 @@
       S.sb.select("profiles", "active=eq.true&select=*&order=name.asc"),
       fetchAttendance({ from: today, to: addDays(today, 1) }),
       fetchAway(today, addDays(today, 1)).catch(() => []),
+      fetchSchedules(today, today).catch(() => []),
     ])).catch(() => null);
     if (!res) { if (!quiet) el.innerHTML = `<div class="empty">Gagal memuat. Tekan ↻ untuk cuba lagi.</div>`; return; }
     if (S.tab !== "today" || !el.isConnected) return;
-    const [peopleAll, rows, away] = res;
+    const [peopleAll, rows, away, sch] = res;
+    const schBy = new Map();
+    (sch || []).forEach((r) => { if (r.user_id) { if (!schBy.has(r.user_id)) schBy.set(r.user_id, []); schBy.get(r.user_id).push(r); } });
+    const nowM = new Date().getHours() * 60 + new Date().getMinutes();
     const people = peopleAll.filter((p) => p.role !== "admin" || rows.some((r) => r.user_id === p.id));
     const sum = summarize(rows);
     const byUser = new Map(sum.map((g) => [g.user_id, g]));
@@ -1459,7 +1508,8 @@
     const working = sum.filter((g) => g.openIn && !g.onBreak).length;
     const onBreak = sum.filter((g) => g.onBreak).length;
     const done = sum.filter((g) => g.out && !g.openIn && !g.onBreak).length;
-    const absent = total - present;
+    const offN = people.filter((p) => !byUser.get(p.id)?.in && (schBy.get(p.id) || []).some((r) => r.off)).length;
+    const absent = total - present - offN;
     const overBreak = sum.filter((g) => g.breakOver).length;
     const awayN = (away || []).length;
     const pct = total ? present / total : 0;
@@ -1467,12 +1517,20 @@
 
     const statusOf = (p) => {
       const g = byUser.get(p.id);
-      if (!g || !g.in) return { k: "absent", t: "Belum hadir", tm: "" };
+      if (!g || !g.in) {
+        const rs = schBy.get(p.id) || [];
+        if (rs.some((r) => r.off)) return { k: "off", t: "Cuti (jadual)", tm: "" };
+        const w = rs.filter((r) => r.start_time).sort((a, b) => minutesOf(a.start_time) - minutesOf(b.start_time))[0];
+        if (w) return minutesOf(w.start_time) <= nowM
+          ? { k: "late", t: `Belum punch · ${shiftOf(w.shift).label} mula ${hm(w.start_time)}`, tm: "" }
+          : { k: "absent", t: `Masuk ${hm(w.start_time)} (${shiftOf(w.shift).label})`, tm: "" };
+        return { k: "absent", t: rs.length || !sch || !sch.length ? "Belum hadir" : "Belum hadir · tiada dalam jadual", tm: "" };
+      }
       if (g.onBreak) return { k: g.breakOver ? "over" : "break", t: `Rehat ${fmtDur((Date.now() - g.breakStart) / 60000)}`, tm: fmtTime(g.breakStart) };
       if (g.openIn) return { k: "work", t: `Bekerja sejak ${fmtTime(g.openIn)}`, tm: fmtTime(new Date(g.in.ts)) };
       return { k: "done", t: `Tamat ${g.out ? fmtTime(new Date(g.out.ts)) : ""} · ${fmtDur(g.minutes)}`, tm: fmtTime(new Date(g.in.ts)) };
     };
-    const order = { over: 0, work: 1, break: 2, done: 3, absent: 4 };
+    const order = { over: 0, late: 1, work: 2, break: 3, done: 4, absent: 5, off: 6 };
     const list = people.map((p) => ({ p, st: statusOf(p) })).sort((a, b) => order[a.st.k] - order[b.st.k] || a.p.name.localeCompare(b.p.name));
 
     el.innerHTML = `
@@ -1516,6 +1574,7 @@
     const s = S.settings;
     el.innerHTML = `
       <div class="menu">
+        <button data-go="jadual"><span class="mi mi-green">${I.today}</span><div class="grow"><b>Jadual kerja</b><small>Upload PDF jadual siang/malam</small></div><i>›</i></button>
         <button data-go="breaks"><span class="mi mi-red">${I.cup}</span><div class="grow"><b>Amaran</b><small>Rehat lebih had &amp; keluar kawasan</small></div><i>›</i></button>
         <button data-go="notices"><span class="mi mi-blue">${I.bell}</span><div class="grow"><b>Notis kepada pekerja</b><small>Hantar pengumuman &amp; semak bacaan</small></div><i>›</i></button>
         <button data-go="settings"><span class="mi mi-gray">${I.cog}</span><div class="grow"><b>Tetapan</b><small>Lokasi, waktu kerja, rehat, pengesahan</small></div><i>›</i></button>
@@ -1680,6 +1739,233 @@
       if (!self) { patch.active = $("#se-active").checked; if ($("#se-admin")) patch.role = $("#se-admin").checked ? "admin" : "staff"; }
       try { await guard(() => S.sb.update("profiles", `id=eq.${p.id}`, patch)); toast("Disimpan", "ok"); closeModal(); if (self) S.me.name = patch.name; refresh(); } catch (_) {}
     };
+  }
+
+  // ---------- Jadual kerja (HR) ----------
+  async function adminJadual(el) {
+    if (!S.jWeek) S.jWeek = weekStart(new Date());
+    const mon = S.jWeek, sun = addDays(mon, 6);
+    el.innerHTML = `<div class="spin"></div>`;
+    const res = await guard(() => Promise.all([fetchSchedules(mon, sun), S.sb.select("profiles", "select=id,name,staff_no,active&order=name.asc")])).catch(() => null);
+    if (!res || S.tab !== "jadual") { if (res === null) el.innerHTML = `<div class="empty">Gagal memuat.</div>`; return; }
+    const [rows, people] = res;
+    const pName = new Map(people.map((p) => [p.id, p.name]));
+    const unl = [...new Set(rows.filter((r) => !r.user_id).map((r) => r.name))];
+    const todayK = dateKey(new Date());
+    if (!S.jDay || S.jDay < dateKey(mon) || S.jDay > dateKey(sun)) S.jDay = todayK >= dateKey(mon) && todayK <= dateKey(sun) ? todayK : dateKey(mon);
+    const view = S.jView || "day";
+    const sh = SHIFTS();
+
+    let body = "";
+    if (!rows.length) body = `<div class="list"><div class="empty">Belum ada jadual untuk minggu ini.<br>Tekan <b>Upload jadual PDF</b> di atas.</div></div>`;
+    else if (view === "day") {
+      const dr = rows.filter((r) => r.work_date === S.jDay);
+      const chip = (r) => `<span class="nm ${r.user_id ? "" : "nm-x"}">${esc(r.user_id ? pName.get(r.user_id) || r.name : r.name)}${r.note ? ` <small>${esc(r.note)}</small>` : ""}</span>`;
+      const blocks = sh.map((x) => {
+        const list = dr.filter((r) => r.shift === x.key && !r.off);
+        if (!list.length) return "";
+        const st = [];
+        list.forEach((r) => { let g = st.find((s) => s.n === (r.station || "")); if (!g) st.push(g = { n: r.station || "", l: [] }); g.l.push(r); });
+        const ppl = new Set(list.map((r) => r.user_id || r.name)).size;
+        return `<div class="card jd-shift"><div class="flex between"><h3 style="margin:0">${x.key === "malam" ? "🌙" : "☀️"} ${esc(x.label)} <span class="muted small">${hm(x.start)}–${endTxt(x.end)}</span></h3><span class="badge b-brand">${ppl} orang</span></div>
+          ${st.map((g) => `<div class="jd-st"><div class="jd-sn">${esc(g.n || "—")}</div><div class="jd-nm">${g.l.map(chip).join("")}</div></div>`).join("")}</div>`;
+      }).join("");
+      const off = dr.filter((r) => r.off);
+      body = `<div class="dchips">${[0, 1, 2, 3, 4, 5, 6].map((i) => { const d = addDays(mon, i), k = dateKey(d);
+          return `<button data-d="${k}" class="${k === S.jDay ? "on" : ""} ${k === todayK ? "today" : ""}"><small>${HARI[d.getDay()].slice(0, 3)}</small><b>${d.getDate()}</b></button>`; }).join("")}</div>
+        ${blocks || `<div class="list"><div class="empty">Tiada jadual pada hari ini.</div></div>`}
+        ${off.length ? `<div class="card jd-off"><h3 style="margin:0 0 8px">🏖️ Cuti (${off.length})</h3><div class="jd-nm">${off.map(chip).join("")}</div></div>` : ""}`;
+    } else {
+      // ikut staf: grid 7 hari
+      const who = new Map();
+      rows.forEach((r) => { const k = r.user_id || "n:" + r.name; if (!who.has(k)) who.set(k, { name: r.user_id ? pName.get(r.user_id) || r.name : r.name, linked: !!r.user_id, rs: [] }); who.get(k).rs.push(r); });
+      const list = [...who.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
+      const cell = (rs) => {
+        if (rs.some((r) => r.off)) return `<td class="c-off">C</td>`;
+        const ks = [...new Set(rs.map((r) => r.shift))];
+        if (!ks.length) return `<td></td>`;
+        return `<td class="${ks.length > 1 ? "c-2" : ks[0] === "malam" ? "c-m" : "c-s"}">${ks.map((k) => shiftOf(k).label[0]).join("+")}</td>`;
+      };
+      body = `<div class="card" style="padding:8px 4px"><table class="jd-grid"><thead><tr><th></th>${[0, 1, 2, 3, 4, 5, 6].map((i) => `<th>${HARI[addDays(mon, i).getDay()].slice(0, 2)}<br><small>${addDays(mon, i).getDate()}</small></th>`).join("")}</tr></thead>
+        <tbody>${list.map(([k, w]) => `<tr data-w="${esc(k)}"><td class="jd-who ${w.linked ? "" : "nm-x"}">${esc(w.name)}</td>${[0, 1, 2, 3, 4, 5, 6].map((i) => cell(w.rs.filter((r) => r.work_date === dateKey(addDays(mon, i))))).join("")}</tr>`).join("")}</tbody></table>
+        <p class="small muted" style="margin:8px 8px 4px">${sh.map((x) => `<b>${esc(x.label[0])}</b> = ${esc(x.label)} ${hm(x.start)}–${endTxt(x.end)}`).join(" · ")} · <b>C</b> = Cuti · tekan nama untuk butiran</p></div>`;
+      S.jWho = who;
+    }
+
+    el.innerHTML = `
+      <div class="card jd-up">
+        <button class="btn" id="jd-up">📄 Upload jadual PDF</button>
+        <input type="file" id="jd-file" accept="application/pdf,.pdf" multiple hidden />
+        <p class="small muted" style="margin:8px 0 0">Boleh pilih fail <b>siang &amp; malam</b> sekali gus. PDF mesti dari Excel / Google Sheets (bukan gambar atau scan).</p>
+        <div class="flex between small" style="margin-top:10px"><span>⏰ ${sh.map((x) => `${esc(x.label)} ${hm(x.start)}–${endTxt(x.end)}`).join(" · ")}</span><button class="btn sm soft" id="jd-shift">Ubah</button></div>
+      </div>
+      <div class="wk-nav"><button id="jd-prev">‹</button><div><b>${mon.getDate()} ${BULAN[mon.getMonth()]} – ${sun.getDate()} ${BULAN[sun.getMonth()]} ${sun.getFullYear()}</b><small>${rows.length ? `${new Set(rows.filter((r) => !r.off).map((r) => r.user_id || r.name)).size} staf dalam jadual` : "Tiada jadual"}</small></div><button id="jd-next">›</button></div>
+      ${unl.length ? `<button class="alert a-amber" id="jd-unl" style="width:100%;margin-bottom:12px">⚠️ ${unl.length} nama belum dipadankan dengan staf — tekan untuk padankan</button>` : ""}
+      ${rows.length ? `<div class="seg" id="jd-view" style="margin-bottom:12px"><button data-v="day" class="${view === "day" ? "on" : ""}">Ikut hari</button><button data-v="staff" class="${view === "staff" ? "on" : ""}">Ikut staf</button></div>` : ""}
+      ${body}
+      ${rows.length ? `<button class="btn danger mt" id="jd-del">Padam jadual minggu ini</button>` : ""}`;
+
+    const re = () => adminJadual(el);
+    $("#jd-prev").onclick = () => { S.jWeek = addDays(mon, -7); re(); };
+    $("#jd-next").onclick = () => { S.jWeek = addDays(mon, 7); re(); };
+    $("#jd-up").onclick = () => $("#jd-file").click();
+    $("#jd-file").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) jadualImport(f, re); };
+    $("#jd-shift").onclick = () => shiftEdit(re);
+    $$("#jd-view button").forEach((b) => (b.onclick = () => { S.jView = b.dataset.v; re(); }));
+    $$(".dchips button").forEach((b) => (b.onclick = () => { S.jDay = b.dataset.d; re(); }));
+    if ($("#jd-unl")) $("#jd-unl").onclick = () => nameMatch(unl, people, async (map) => {
+      for (const [n, uid] of map) {
+        if (uid === undefined) continue;
+        const q = `name=eq.${encodeURIComponent(n)}&work_date=gte.${dateKey(mon)}&work_date=lte.${dateKey(sun)}`;
+        if (uid === null) await S.sb.remove("schedules", q); else await S.sb.update("schedules", q, { user_id: uid });
+      }
+      await saveAliases(map);
+      toast("Padanan disimpan", "ok"); re();
+    });
+    $$(".jd-grid tr[data-w]").forEach((tr) => (tr.onclick = () => {
+      const w = S.jWho.get(tr.dataset.w);
+      openModal(`<h2>${esc(w.name)}</h2><p class="muted" style="margin:0 0 10px">${mon.getDate()} ${BULAN[mon.getMonth()]} – ${sun.getDate()} ${BULAN[sun.getMonth()]}</p>
+        <div class="list">${[0, 1, 2, 3, 4, 5, 6].map((i) => { const d = addDays(mon, i), rs = w.rs.filter((r) => r.work_date === dateKey(d));
+          return `<div class="item"><div style="width:62px;flex:none"><b>${HARI[d.getDay()].slice(0, 3)}</b><div class="small muted">${d.getDate()} ${BULAN[d.getMonth()]}</div></div><div class="grow small">${
+            rs.some((r) => r.off) ? '<span class="badge b-warn">Cuti</span>' : rs.length ? rs.map((r) => `<div><b>${esc(shiftTxt(r))}</b>${r.station ? " · " + esc(r.station) : ""}${r.note ? ` (${esc(r.note)})` : ""}</div>`).join("") : '<span class="muted">—</span>'}</div></div>`; }).join("")}</div>
+        <button class="btn ghost mt" id="jw-x">Tutup</button>`);
+      $("#jw-x").onclick = closeModal;
+    }));
+    if ($("#jd-del")) $("#jd-del").onclick = () => confirmBox("Padam jadual minggu ini?", `Semua jadual ${mon.getDate()} ${BULAN[mon.getMonth()]} – ${sun.getDate()} ${BULAN[sun.getMonth()]} akan dipadam. Rekod kehadiran tidak terjejas.`, "Padam", async () => {
+      try { await guard(() => S.sb.remove("schedules", `work_date=gte.${dateKey(mon)}&work_date=lte.${dateKey(sun)}`)); toast("Jadual dipadam", "ok"); re(); } catch (_) {}
+    }, true);
+  }
+
+  function shiftEdit(done) {
+    const sh = SHIFTS().map((x) => ({ ...x }));
+    openModal(`<h2>Masa syif</h2><p class="muted" style="margin:0">Nama syif mesti sama dengan perkataan dalam tajuk jadual (cth. "JADUAL OPERASI KERJA <b>SIANG</b>").</p>
+      ${sh.map((x, i) => `<div class="card mt" style="background:var(--bg);box-shadow:none"><label class="f" style="margin-top:0">Nama syif</label><input class="in" id="sh-l${i}" value="${esc(x.label)}" />
+        <div class="grid2"><div><label class="f">Mula</label><input class="in" type="time" id="sh-s${i}" value="${hm(x.start)}" /></div><div><label class="f">Tamat</label><input class="in" type="time" id="sh-e${i}" value="${hm(x.end)}" /></div></div></div>`).join("")}
+      <p class="small muted">Tamat 00:00 = 12 tengah malam. Masa baharu digunakan untuk jadual yang diupload selepas ini.</p>
+      <div class="grid2 mt"><button class="btn ghost" id="sh-x">Batal</button><button class="btn" id="sh-go">Simpan</button></div>`);
+    $("#sh-x").onclick = closeModal;
+    $("#sh-go").onclick = async () => {
+      const next = sh.map((x, i) => ({ key: x.key, label: $(`#sh-l${i}`).value.trim() || x.label, start: $(`#sh-s${i}`).value || x.start, end: $(`#sh-e${i}`).value || x.end }));
+      try { await guard(() => S.sb.update("companies", `id=eq.${S.me.company_id}`, { shifts: next })); S.settings.shifts = next; toast("Disimpan", "ok"); closeModal(); done(); } catch (_) {}
+    };
+  }
+
+  async function saveAliases(map) {
+    const rows = [];
+    for (const [n, uid] of map) if (uid !== undefined) rows.push({ company_id: S.me.company_id, alias: normName(n), user_id: uid });
+    if (rows.length) await S.sb.upsert("schedule_aliases", rows, "company_id,alias");
+  }
+
+  // Padankan nama dalam jadual dengan staf. cb(Map nama → user_id | null(abaikan) | undefined(biar))
+  function nameMatch(names, people, cb, auto) {
+    const act = people.filter((p) => p.active !== false);
+    const opts = (sel) => `<option value="">— Belum dipadankan —</option><option value="__new" ${sel === "__new" ? "selected" : ""}>➕ Tambah sebagai staf baharu</option><option value="__skip" ${sel === "__skip" ? "selected" : ""}>🚫 Abaikan (bukan staf)</option>
+      <optgroup label="Staf">${act.map((p) => `<option value="${p.id}" ${sel === p.id ? "selected" : ""}>${esc(p.name)}${p.staff_no ? " · " + esc(p.staff_no) : ""}</option>`).join("")}</optgroup>`;
+    const un = names.filter((n) => !(auto && auto.has(n)));
+    const ok = names.filter((n) => auto && auto.has(n));
+    openModal(`<h2>Padankan nama</h2>
+      <p class="muted" style="margin:0 0 8px">Pilih staf bagi setiap nama dalam jadual. Padanan akan <b>diingat</b> untuk minggu seterusnya.</p>
+      ${un.length ? `<div class="sec-title" style="margin-top:6px;color:var(--err)">⚠️ Belum dipadankan (${un.length})</div>` : ""}
+      ${un.map((n, i) => `<div class="nmatch"><b>${esc(n)}</b><select class="in" data-n="${esc(n)}">${opts("")}</select></div>`).join("")}
+      ${ok.length ? `<details class="mt"><summary class="small" style="font-weight:700">✓ ${ok.length} nama dipadankan automatik (tekan untuk semak)</summary>
+        ${ok.map((n) => `<div class="nmatch"><b>${esc(n)}</b><select class="in" data-n="${esc(n)}">${opts(auto.get(n) || "__skip")}</select></div>`).join("")}</details>` : ""}
+      <div class="grid2 mt"><button class="btn ghost" id="nm-x">Batal</button><button class="btn" id="nm-go">${auto ? "Simpan jadual" : "Simpan padanan"}</button></div>`);
+    $("#nm-x").onclick = closeModal;
+    $("#nm-go").onclick = async () => {
+      const b = $("#nm-go"); b.disabled = true; b.textContent = "Menyimpan...";
+      const map = new Map();
+      try {
+        for (const sel of $$("select[data-n]")) {
+          const n = sel.dataset.n, v = sel.value;
+          if (v === "__new") map.set(n, await S.sb.rpc("add_staff", { p_name: n, p_staff_no: "" }));
+          else if (v === "__skip") map.set(n, null);
+          else map.set(n, v || undefined);
+        }
+        closeModal();
+        await cb(map);
+      } catch (e) { b.disabled = false; b.textContent = "Simpan"; toast(e.message, "err"); }
+    };
+  }
+
+  async function jadualImport(files, done) {
+    S.modalLocked = true;
+    openModal(`<div class="center"><div class="spin"></div><h3>Membaca jadual...</h3><p class="muted small">${files.map((f) => esc(f.name)).join("<br>")}</p></div>`, () => { S.modalLocked = false; });
+    const fail = (msg) => { S.modalLocked = false; openModal(`<div class="center"><div class="big-ico err">${I.x}</div><h3>Tak dapat baca jadual</h3><p class="muted">${msg}</p></div><button class="btn mt" id="ji-x">Tutup</button>`); $("#ji-x").onclick = closeModal; };
+    let tables = [];
+    try {
+      for (const f of files) {
+        const t = await window.JADUAL.parsePdf(await f.arrayBuffer(), SHIFTS());
+        if (!t.length) return fail(`<b>${esc(f.name)}</b>: tiada jadual dijumpai. Pastikan PDF dari Excel/Google Sheets (bukan gambar), dengan tarikh di baris tajuk (cth. ISNIN (07/12/26)).`);
+        t.forEach((x) => (x.file = f.name));
+        tables = tables.concat(t);
+      }
+    } catch (e) { return fail(esc(e.message || String(e))); }
+    S.modalLocked = false;
+    // syif tidak dikenal dari tajuk → HR pilih
+    for (const t of tables) {
+      if (t.shift) continue;
+      t.shift = await new Promise((res) => {
+        openModal(`<h2>Jadual syif apa?</h2><p class="muted">${esc(t.file)}<br><small>${esc(t.title || "(tiada tajuk)")}</small></p>
+          ${SHIFTS().map((x) => `<button class="btn mt" data-k="${x.key}">${esc(x.label)} (${hm(x.start)}–${endTxt(x.end)})</button>`).join("")}`, () => res(null));
+        $$("[data-k]").forEach((b) => (b.onclick = () => { const k = b.dataset.k; S.onModalClose = null; closeModal(); res(k); }));
+      });
+      if (!t.shift) return;
+    }
+    // senarai entri
+    const entries = [];
+    tables.forEach((t) => t.rows.forEach((r) => r.cells.forEach((cell, i) => cell.forEach((c) => {
+      if (!c.name || IGNORE_NAME.test(c.name.trim())) return;
+      entries.push({ date: t.dates[i], shift: t.shift, station: r.off ? null : r.station, name: c.name, note: c.note, off: r.off });
+    }))));
+    if (!entries.length) return fail("Jadual dijumpai tetapi tiada nama dibaca.");
+    // padanan automatik
+    let people, aliases;
+    try { [people, aliases] = await Promise.all([S.sb.select("profiles", "select=id,name,staff_no,active&order=name.asc"), S.sb.select("schedule_aliases", "select=alias,user_id")]); }
+    catch (e) { return fail(esc(e.message)); }
+    const al = new Map(aliases.map((a) => [a.alias, a.user_id]));
+    const names = [...new Set(entries.map((e) => e.name))].sort((a, b) => a.localeCompare(b));
+    const auto = new Map();
+    names.forEach((n) => {
+      const k = normName(n);
+      if (al.has(k)) return auto.set(n, al.get(k));
+      const act = people.filter((p) => p.active !== false);
+      let m = act.filter((p) => normName(p.name) === k || (p.staff_no && normName(p.staff_no) === k));
+      if (!m.length) m = act.filter((p) => normName(p.name).split(" ")[0] === k);
+      if (m.length === 1) auto.set(n, m[0].id);
+    });
+    const dates = [...new Set(entries.map((e) => e.date))].sort();
+    const sum = tables.map((t) => `<b>${esc(shiftOf(t.shift).label)}</b> · ${t.rows.length} baris · ${fmtDateShort(parseKey(t.dates[0]))} – ${fmtDateShort(parseKey(t.dates[t.dates.length - 1]))}`).join("<br>");
+    // ringkasan dahulu
+    await new Promise((res) => {
+      openModal(`<div class="center"><div class="big-ico ok">${I.ok}</div><h2 style="margin:6px 0">Jadual berjaya dibaca</h2></div>
+        <div class="card" style="background:var(--bg);box-shadow:none"><p class="small" style="margin:0">${sum}</p>
+        <p class="small" style="margin:8px 0 0">${names.length} nama · ${entries.filter((e) => !e.off).length} slot kerja · ${entries.filter((e) => e.off).length} cuti</p>
+        <p class="small" style="margin:8px 0 0">${auto.size === names.length ? "✓ Semua nama dipadankan dengan staf" : `⚠️ <b>${names.length - auto.size}</b> nama perlu dipadankan`}</p></div>
+        <p class="small muted">Jadual sedia ada bagi syif &amp; tarikh yang sama akan diganti.</p>
+        <div class="grid2 mt"><button class="btn ghost" id="ji-x">Batal</button><button class="btn" id="ji-go">Seterusnya</button></div>`, () => res(false));
+      $("#ji-x").onclick = closeModal;
+      $("#ji-go").onclick = () => { S.onModalClose = null; closeModal(); res(true); };
+    }).then((go) => {
+      if (!go) return;
+      nameMatch(names, people, async (map) => {
+        S.modalLocked = true;
+        openModal(`<div class="center"><div class="spin"></div><h3>Menyimpan jadual...</h3></div>`, () => { S.modalLocked = false; });
+        try {
+          await saveAliases(map);
+          for (const t of tables) await S.sb.remove("schedules", `shift=eq.${encodeURIComponent(t.shift)}&work_date=gte.${t.dates[0]}&work_date=lte.${t.dates[t.dates.length - 1]}`);
+          const out = entries.filter((e) => map.get(e.name) !== null).map((e) => {
+            const x = shiftOf(e.shift);
+            return { company_id: S.me.company_id, work_date: e.date, shift: e.shift, start_time: e.off ? null : x.start, end_time: e.off ? null : x.end,
+              user_id: map.get(e.name) || null, name: e.name, station: e.station, note: e.note || null, off: e.off };
+          });
+          for (let i = 0; i < out.length; i += 400) await S.sb.insert("schedules", out.slice(i, i + 400));
+          S.modalLocked = false; closeModal();
+          S.jWeek = weekStart(parseKey(dates[0])); S.jDay = null;
+          toast(`Jadual disimpan (${out.length} slot)`, "ok");
+          done();
+        } catch (e) { S.modalLocked = false; closeModal(); toast(e.message, "err"); }
+      }, auto);
+    });
   }
 
   // ---------- Notis ----------

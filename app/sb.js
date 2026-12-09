@@ -131,6 +131,13 @@
         body: JSON.stringify(rows),
       });
     }
+    upsert(table, rows, onConflict) {
+      return this._fetch(`/rest/v1/${table}?on_conflict=${onConflict}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(rows),
+      });
+    }
         update(table, query, patch) {
       return this._fetch(`/rest/v1/${table}?${query}`, {
         method: "PATCH",
