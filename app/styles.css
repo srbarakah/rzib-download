@@ -406,3 +406,40 @@ body.hr .tabs button.on::after { content: ""; position: absolute; top: -9px; lef
 .drow .t1 { font-weight: 700; font-variant-numeric: tabular-nums; } .drow .t2 { font-size: 12.5px; color: var(--muted); }
 .dd { width: 42px; text-align: center; flex: none; background: var(--bg); border-radius: 12px; padding: 4px 0; }
 .dd b { display: block; font-size: 17px; line-height: 1.1; } .dd small { font-size: 10.5px; color: var(--muted); font-weight: 700; text-transform: uppercase; }
+
+/* ---------- Mod Kiosk ---------- */
+.kiosk-link { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 14px; padding: 14px 16px; border: 1.5px dashed #B6C7C4; border-radius: 14px; background: #fff; text-align: left; font-size: 22px; color: var(--ink); }
+.kiosk-link span { flex: 1; display: flex; flex-direction: column; font-size: 15px; }
+.kiosk-link small { color: var(--muted); font-size: 12.5px; font-weight: 500; }
+.kiosk-link i { font-style: normal; color: var(--muted); font-size: 22px; }
+.kiosk-note { background: var(--brand-l); color: var(--brand-d); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
+.kiosk { min-height: 100vh; background: var(--bg); padding-bottom: 30px; }
+.k-top { display: flex; align-items: flex-start; gap: 10px; padding: calc(18px + env(safe-area-inset-top)) 18px 26px; background: linear-gradient(150deg, var(--brand), var(--brand-d)); color: #fff; border-radius: 0 0 26px 26px; }
+.k-co { font-size: 13px; font-weight: 700; opacity: .85; letter-spacing: .3px; text-transform: uppercase; }
+.k-clock { font-size: 46px; font-weight: 800; letter-spacing: -1px; line-height: 1.1; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.k-date { font-size: 14px; opacity: .85; }
+.k-exit { background: rgba(255,255,255,.14) !important; }
+.k-exit svg { fill: #fff; width: 22px; height: 22px; }
+.k-search { margin: -22px 16px 0; position: relative; }
+.k-search .in { box-shadow: 0 6px 18px rgba(15,23,42,.10); border: 0; font-size: 16px; padding: 15px 16px; }
+.k-hint { text-align: center; color: var(--muted); font-size: 13px; margin: 14px 0 10px; }
+.k-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 0 14px; }
+.k-card { background: #fff; border: 0; border-radius: 16px; padding: 16px 10px 14px; display: flex; flex-direction: column; align-items: center; gap: 4px; box-shadow: 0 1px 3px rgba(15,23,42,.08); color: var(--ink); }
+.k-card:active { transform: scale(.97); }
+.k-card .avatar { width: 54px; height: 54px; border-radius: 18px; font-size: 18px; margin-bottom: 4px; }
+.k-name { font-weight: 700; font-size: 15px; text-align: center; line-height: 1.25; }
+.k-no { font-size: 12px; color: var(--muted); }
+.k-st { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; margin-top: 4px; color: var(--muted); }
+.k-st i { width: 8px; height: 8px; border-radius: 50%; background: #CBD5E1; }
+.ks-work { color: var(--ok); } .ks-work i { background: var(--ok); }
+.ks-break { color: var(--warn); } .ks-break i { background: var(--warn); }
+.ks-done { color: var(--brand); } .ks-done i { background: var(--brand); }
+.k-big { width: 76px; height: 76px; border-radius: 24px; font-size: 26px; margin: 0 auto; }
+.k-acts { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+.k-act { display: flex; align-items: center; justify-content: center; gap: 12px; border: 0; border-radius: 16px; padding: 20px; font-size: 19px; color: #fff; }
+.k-act svg { width: 28px; height: 28px; fill: #fff; }
+.k-act:active { transform: scale(.98); }
+.ka-in { background: var(--brand); }
+.ka-brk { background: var(--warn); }
+.ka-out { background: var(--err); }
+.kiosk-help ol { margin: 0 0 12px; padding-left: 20px; line-height: 1.7; color: var(--ink); }

@@ -81,6 +81,9 @@
     clockTimer: null, stream: null,
   };
 
+  // Mod Kiosk: satu peranti pejabat, log masuk HR, semua staf pilih nama & selfie
+  const KIOSK_KEY = "clockin_kiosk";
+  const isKiosk = () => !IS_HR && localStorage.getItem(KIOSK_KEY) === "1";
   // Waktu kerja tetap? (OFF = jadual tak tetap, tiada kiraan lewat/balik awal)
   const useWH = () => !S.settings || S.settings.use_work_hours !== false;
   const breakLimit = () => (S.settings && S.settings.break_minutes) || 60;
@@ -110,6 +113,7 @@
 
   function stopTimers() {
     clearInterval(S.clockTimer); S.clockTimer = null;
+    clearInterval(S.kioskTimer); S.kioskTimer = null;
     stopCamera();
   }
 
@@ -129,6 +133,10 @@
   $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" && !S.modalLocked) closeModal(); });
 
   window.__onBack = function () {
+    if (isKiosk() && S.me) {   // kiosk: butang Back tidak menutup app
+      if (!$("#modal").classList.contains("hidden") && !S.modalLocked) closeModal();
+      return true;
+    }
     if (!$("#modal").classList.contains("hidden")) { if (!S.modalLocked) closeModal(); return true; }
     if (IS_HR && S.me && navBack()) return true;
     return false;
@@ -229,6 +237,7 @@
           ${mode === "signup" && !IS_HR ? `<p class="small muted center" style="margin:12px 0 0">Minta kod jemputan daripada HR syarikat anda.</p>` : ""}
           ${IS_HR ? `<p class="small muted center" style="margin:12px 0 0">${mode === "signup" ? "Satu akaun HR = satu syarikat. Selepas daftar, anda akan dapat kod jemputan untuk pekerja." : "Hanya akaun HR boleh log masuk di sini."}</p>` : ""}
         </div>
+        ${!IS_HR && mode === "login" ? `<button class="kiosk-link" id="a-kiosk">🖥️ <span><b>Mod Kiosk</b><small>Satu telefon/tablet pejabat untuk semua staf</small></span><i>›</i></button>` : ""}
         ${!S.cfgFromFile ? `<button class="btn sm ghost" id="a-cfg" style="margin:8px auto 0;border:0">Tukar pelayan</button>` : ""}
       </div>`;
     $$(".seg button").forEach((b) => (b.onclick = () => renderAuth(b.dataset.m)));
@@ -250,6 +259,7 @@
       }, 250);
     };
     if ($("#a-cfg")) $("#a-cfg").onclick = () => { localStorage.removeItem("srk_cfg"); renderSetup(); };
+    if ($("#a-kiosk")) $("#a-kiosk").onclick = renderKioskLogin;
     $("#a-go").onclick = async () => {
       const email = $("#a-email").value.trim().toLowerCase();
       const pass = $("#a-pass").value;
@@ -302,6 +312,15 @@
       if (!S.me) throw new Error("Profil tidak dijumpai. Pastikan setup.sql telah dijalankan.");
       const co = await S.sb.select("companies", `id=eq.${S.me.company_id}&select=*`);
       S.settings = co[0] || {};
+      if (isKiosk()) {
+        if (S.me.role !== "admin" || !S.me.active) {
+          localStorage.removeItem(KIOSK_KEY); await S.sb.signOut(); S.me = null;
+          toast("Mod Kiosk perlukan akaun HR. Log masuk dengan e-mel HR.", "err");
+          return renderKioskLogin();
+        }
+        unblackout();
+        return renderKiosk();
+      }
       if (!S.me.active) return renderBlocked("pending");
       if (isLockedForMe()) return renderLocked();
       unblackout();
@@ -359,6 +378,8 @@
 
   async function logout() {
     stopTimers();
+    localStorage.removeItem(KIOSK_KEY);
+    if (isAndroid && window.AndroidBridge.keepScreenOn) window.AndroidBridge.keepScreenOn(false);
     await S.sb.signOut();
     S.me = null; S.tab = "today";
     renderAuth();
@@ -1057,7 +1078,7 @@
     if (S.stream) { S.stream.getTracks().forEach((t) => t.stop()); S.stream = null; }
   }
 
-  function captureSelfie(video, type, mirror) {
+  function captureSelfie(video, type, mirror, who) {
     const W = 480, H = Math.round((W * 4) / 3);   // saiz kecil supaya jimat storan (~35 KB)
     const c = document.createElement("canvas"); c.width = W; c.height = H;
     const g = c.getContext("2d");
@@ -1073,8 +1094,282 @@
     g.fillStyle = "#fff"; g.font = "bold 26px sans-serif";
     g.fillText(`${TYPE[type].short} · ${fmtTime(n, true)}`, 18, H - 54);
     g.font = "20px sans-serif";
-    g.fillText(`${(S.me.name || "").slice(0, 32)} · ${fmtDateShort(n)} ${n.getFullYear()}`, 18, H - 22);
+    g.fillText(`${(who || S.me.name || "").slice(0, 32)} · ${fmtDateShort(n)} ${n.getFullYear()}`, 18, H - 22);
     return new Promise((res) => c.toBlob((b) => res(b), "image/jpeg", 0.62));
+  }
+
+  // ===================================================================
+  //  Mod Kiosk — satu peranti, semua staf pilih nama → selfie
+  // ===================================================================
+  function renderKioskLogin() {
+    stopTimers();
+    app.innerHTML = `
+      <div class="auth">
+        <div class="logo">🖥️</div>
+        <h1>Mod Kiosk</h1>
+        <p class="lead">Untuk telefon atau tablet di pejabat. Semua staf punch di peranti ini — pilih nama &amp; ambil selfie.</p>
+        <div class="card">
+          <div class="kiosk-note">Log masuk dengan <b>akaun HR</b> (sama seperti app ClockIn HR). Hanya perlu sekali.</div>
+          <label class="f">E-mel HR</label><input class="in" id="k-email" type="email" autocomplete="email" autocapitalize="off" />
+          <label class="f">Kata laluan</label><input class="in" id="k-pass" type="password" autocomplete="current-password" />
+          <button class="btn mt" id="k-go">Aktifkan Mod Kiosk</button>
+        </div>
+        <button class="btn sm ghost" id="k-back" style="margin:8px auto 0;border:0">‹ Kembali ke log masuk staf</button>
+      </div>`;
+    $("#k-back").onclick = () => renderAuth();
+    $("#k-go").onclick = async () => {
+      const email = $("#k-email").value.trim().toLowerCase(), pass = $("#k-pass").value;
+      if (!email || !pass) return toast("Isi e-mel dan kata laluan HR", "err");
+      const b = $("#k-go"); b.disabled = true; b.textContent = "Menyemak...";
+      try {
+        await S.sb.signIn(email, pass);
+        localStorage.setItem(KIOSK_KEY, "1");
+        loadMe();
+      } catch (e) { toast(e.message, "err"); b.disabled = false; b.textContent = "Aktifkan Mod Kiosk"; }
+    };
+  }
+
+  const K_STATE = {
+    idle: { t: "Belum mula", c: "ks-idle" }, work: { t: "Sedang bekerja", c: "ks-work" },
+    break: { t: "Sedang rehat", c: "ks-break" }, done: { t: "Tamat kerja", c: "ks-done" },
+  };
+  const kState = (last) => !last ? "idle" : last.type === "out" ? "done" : last.type === "break_out" ? "break" : "work";
+
+  function renderKiosk() {
+    stopTimers();
+    if (isAndroid && window.AndroidBridge.keepScreenOn) window.AndroidBridge.keepScreenOn(true);
+    app.innerHTML = `
+      <div class="kiosk">
+        <div class="k-top">
+          <div class="grow"><div class="k-co">${esc(S.settings.company_name || APP_NAME)}</div>
+            <div class="k-clock" id="k-clk">${fmtTime(new Date(), true)}</div><div class="k-date" id="k-date">${fmtDate(new Date())}</div></div>
+          <button class="icon-btn k-exit" id="k-exit" aria-label="Tetapan kiosk">${I.cog}</button>
+        </div>
+        <div class="k-search"><input class="in" id="k-q" placeholder="🔍  Cari nama anda..." autocomplete="off" /></div>
+        <div class="k-hint">Tekan nama anda untuk punch</div>
+        <div class="k-grid" id="k-grid"><div class="spin"></div></div>
+      </div>`;
+    S.clockTimer = setInterval(() => {
+      const c = $("#k-clk"); if (c) c.textContent = fmtTime(new Date(), true);
+      const d = $("#k-date"); if (d) d.textContent = fmtDate(new Date());
+    }, 1000);
+    $("#k-q").oninput = drawKiosk;
+    $("#k-exit").onclick = kioskMenu;
+    kioskLoad();
+    S.kioskTimer = setInterval(() => { if ($("#modal").classList.contains("hidden")) kioskLoad(); }, 30000);
+  }
+
+  async function kioskLoad() {
+    const today = startOfDay(new Date());
+    try {
+      const [people, rows, co] = await Promise.all([
+        S.sb.select("profiles", "active=eq.true&role=eq.staff&select=id,name,staff_no&order=name.asc"),
+        S.sb.select("attendance", `select=id,user_id,type,ts&ts=gte.${encodeURIComponent(today.toISOString())}&order=ts.asc&limit=5000`),
+        S.sb.select("companies", `id=eq.${S.me.company_id}&select=*`),
+      ]);
+      if (co && co[0]) S.settings = co[0];
+      const last = new Map();
+      rows.forEach((r) => last.set(r.user_id, r));
+      S.kiosk = { people, last, day: dateKey(today) };
+      drawKiosk();
+    } catch (e) {
+      if (e.status === 401) { await S.sb.signOut(); localStorage.removeItem(KIOSK_KEY); return renderKioskLogin(); }
+      const g = $("#k-grid");
+      if (g && !S.kiosk) { g.innerHTML = `<div class="empty">Tak dapat muat senarai staf.<br>${esc(e.message)}<br><br><button class="btn sm soft" id="k-re">Cuba lagi</button></div>`; $("#k-re").onclick = kioskLoad; }
+    }
+  }
+
+  function drawKiosk() {
+    const g = $("#k-grid");
+    if (!g || !S.kiosk) return;
+    const q = ($("#k-q") ? $("#k-q").value : "").trim().toLowerCase();
+    const list = S.kiosk.people.filter((p) => !q || (p.name || "").toLowerCase().includes(q) || (p.staff_no || "").toLowerCase().includes(q));
+    g.innerHTML = list.length ? list.map((p) => {
+      const st = K_STATE[kState(S.kiosk.last.get(p.id))];
+      return `<button class="k-card" data-u="${p.id}"><div class="avatar">${esc(initials(p.name))}</div>
+        <div class="k-name">${esc(p.name)}</div>${p.staff_no ? `<div class="k-no">${esc(p.staff_no)}</div>` : ""}
+        <div class="k-st ${st.c}"><i></i>${st.t}</div></button>`;
+    }).join("") : `<div class="empty" style="grid-column:1/-1">${S.kiosk.people.length ? "Nama tidak dijumpai." : "Belum ada staf. HR boleh tambah staf dalam app ClockIn HR → tab Pekerja."}</div>`;
+    $$(".k-card", g).forEach((b) => (b.onclick = () => kioskPerson(S.kiosk.people.find((p) => p.id === b.dataset.u))));
+  }
+
+  function kioskMenu() {
+    openModal(`<h2>Tetapan kiosk</h2>
+      <p class="muted" style="margin:0 0 6px">Log masuk sebagai <b>${esc(S.me.email || "")}</b></p>
+      <button class="btn soft mt" id="km-re">↻ Muat semula senarai staf</button>
+      <label class="f" style="margin-top:18px">Keluar Mod Kiosk — masukkan kata laluan HR</label>
+      <input class="in" id="km-pass" type="password" autocomplete="current-password" />
+      <button class="btn danger mt" id="km-out">Keluar Mod Kiosk</button>
+      <button class="btn ghost mt" id="km-x">Tutup</button>`);
+    $("#km-x").onclick = closeModal;
+    $("#km-re").onclick = () => { closeModal(); kioskLoad(); toast("Senarai dikemas kini", "ok"); };
+    $("#km-out").onclick = async () => {
+      const pass = $("#km-pass").value;
+      if (!pass) return toast("Masukkan kata laluan HR", "err");
+      const b = $("#km-out"); b.disabled = true;
+      try {
+        await S.sb.signIn(S.me.email, pass);
+        closeModal();
+        await logout();
+        toast("Mod Kiosk dimatikan", "ok");
+      } catch (_) { b.disabled = false; toast("Kata laluan salah", "err"); }
+    };
+  }
+
+  // Pilih tindakan untuk staf yang ditekan
+  function kioskPerson(p) {
+    if (!p) return;
+    const last = S.kiosk.last.get(p.id);
+    const state = kState(last);
+    const st = K_STATE[state];
+    let info = st.t;
+    if (state === "work" || state === "break") info += ` · sejak ${fmtTime(new Date(last.ts))}`;
+    if (state === "done") info += ` · ${fmtTime(new Date(last.ts))}`;
+    let over = "";
+    if (state === "break") {
+      const m = Math.max(0, (Date.now() - new Date(last.ts)) / 60000);
+      over = m > breakLimit() ? `<div class="badge b-err" style="margin-top:6px">Rehat ${Math.round(m)} minit · lebih ${Math.round(m - breakLimit())}m</div>`
+        : `<div class="badge b-ok" style="margin-top:6px">Rehat ${Math.round(m)} / ${breakLimit()} minit</div>`;
+    }
+    const btn = (t, ic, label, cls) => `<button class="k-act ${cls}" data-t="${t}">${ic}<b>${label}</b></button>`;
+    const acts = state === "work" ? btn("break_out", I.cup, "Mula Rehat", "ka-brk") + btn("out", I.out, "Tamat Kerja", "ka-out")
+      : state === "break" ? btn("break_in", I.fp, "Tamat Rehat", "ka-brk")
+      : btn("in", I.fp, "Mula Kerja", "ka-in");
+    openModal(`<div class="center">
+        <div class="avatar k-big">${esc(initials(p.name))}</div>
+        <h2 style="margin:10px 0 2px">${esc(p.name)}</h2>
+        <div class="k-st ${st.c}" style="justify-content:center"><i></i>${esc(info)}</div>${over}
+      </div>
+      <div class="k-acts">${acts}</div>
+      <button class="btn ghost mt" id="kp-x">Bukan saya</button>`);
+    $("#kp-x").onclick = closeModal;
+    const idle = setTimeout(() => { if ($("#kp-x")) closeModal(); }, 45000);
+    $$(".k-act").forEach((b) => (b.onclick = () => {
+      clearTimeout(idle);
+      const t = b.dataset.t;
+      if (t === "out") return confirmBox(`Tamat kerja, ${p.name.split(" ")[0]}?`, `Anda akan direkod <b>tamat kerja</b> pada ${fmtTime(new Date())}.<br><br>Jika hanya mahu berehat, tekan <b>Mula Rehat</b>.`,
+        "Ya, tamat kerja", () => kioskPunch(p, "out", last), true);
+      kioskPunch(p, t, last);
+    }));
+  }
+
+  function kioskPunch(p, type, last) {
+    const st = S.settings;
+    const ctx = {};
+    let needReason = false;
+    if (type === "break_in" && last && last.type === "break_out") {
+      const lateMin = (Date.now() - new Date(last.ts)) / 60000 - breakLimit();
+      needReason = lateMin > breakGrace();
+      ctx.lateMin = Math.round(lateMin);
+    }
+    const hasOffice = st.office_lat != null && st.office_lng != null;
+    const steps = (needReason ? ["why"] : []).concat(hasOffice ? ["gps"] : []).concat(["cam", "send"]);
+    const label = TYPE[type].label;
+    let idle;
+    const arm = () => { clearTimeout(idle); idle = setTimeout(() => { if (S.modalLocked && !$("#pf-busy")) { S.modalLocked = false; closeModal(); } }, 60000); };
+    S.modalLocked = true;
+    const show = (i, inner) => {
+      arm();
+      openModal(`<div class="flex between"><div><h2 style="margin:0">${label}</h2><div class="small muted">${esc(p.name)}</div></div>
+          <button class="icon-btn" style="background:#F1F5F9;color:#334155" id="pf-x">${I.x.replace("<svg", '<svg width="20" height="20" fill="#334155"')}</button></div>
+        <div class="steps">${steps.map((_, j) => `<div class="${j < i ? "done" : j === i ? "on" : ""}"></div>`).join("")}</div>${inner}`,
+        () => { S.modalLocked = false; clearTimeout(idle); });
+      $("#pf-x").onclick = () => { S.modalLocked = false; closeModal(); };
+    };
+    const fail = (i, title, msg, retry) => {
+      show(i, `<div class="center"><div class="big-ico err">${I.x}</div><h3 style="margin:0 0 6px">${esc(title)}</h3><p class="muted">${msg}</p></div>
+        <button class="btn mt" id="pf-retry">Cuba lagi</button>`);
+      $("#pf-retry").onclick = retry;
+    };
+    const next = (cur) => { const n = steps[steps.indexOf(cur) + 1]; ({ gps: stepGps, cam: stepCam, send: stepSend })[n](); };
+
+    function stepWhy() {
+      const i = steps.indexOf("why");
+      show(i, `<div class="center"><div class="big-ico err">${I.lock}</div>
+        <h3 style="margin:0 0 6px">Lewat ${ctx.lateMin} minit</h3>
+        <p class="muted" style="margin:0">Had rehat ${breakLimit()} minit. Sila nyatakan sebab lewat (tunjuk sebab).</p></div>
+        <label class="f">Alasan</label>
+        <textarea class="in" id="pf-why" rows="3" style="resize:none" placeholder="Cth: Kereta rosak, ke klinik, urusan bank..."></textarea>
+        <button class="btn mt" id="pf-why-go">Teruskan</button>`);
+      $("#pf-why-go").onclick = () => {
+        const v = $("#pf-why").value.trim();
+        if (v.length < 5) return toast("Sila tulis alasan yang jelas (sekurang-kurangnya 5 aksara)", "err");
+        ctx.reason = v; next("why");
+      };
+    }
+    function stepGps() {
+      const i = steps.indexOf("gps");
+      show(i, `<div class="center"><div class="big-ico">${I.pin}</div><h3 style="margin:0 0 6px">Menyemak lokasi peranti...</h3><div class="spin"></div></div>`);
+      if (!navigator.geolocation) return fail(i, "Lokasi tidak disokong", "Peranti ini tidak menyokong GPS.", stepGps);
+      navigator.geolocation.getCurrentPosition((pos) => {
+        const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+        ctx.lat = lat; ctx.lng = lng; ctx.acc = accuracy;
+        const d = distance(st.office_lat, st.office_lng, lat, lng);
+        if (d > st.radius_m) return fail(i, "Peranti di luar kawasan pejabat", `Peranti kiosk ini <b>${Math.round(d)} m</b> dari pejabat (had ${st.radius_m} m). GPS ±${Math.round(accuracy)} m.`, stepGps);
+        next("gps");
+      }, (err) => fail(i, err.code === 1 ? "Kebenaran lokasi ditolak" : "Lokasi tidak dapat dikesan",
+        err.code === 1 ? "Benarkan akses Lokasi untuk app ini dalam Tetapan telefon." : "Hidupkan GPS peranti kiosk.", stepGps),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 120000 });
+    }
+    async function stepCam() {
+      const i = steps.indexOf("cam");
+      show(i, `<h3 style="margin:0 0 10px">Selfie — pandang kamera</h3>
+        <div class="cam"><video id="pf-v" playsinline autoplay muted></video><div class="oval"></div></div>
+        <button class="btn mt" id="pf-snap">${I.cam.replace("<svg", '<svg width="20" height="20" fill="#fff"')} Ambil gambar</button>`);
+      try {
+        S.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 720 }, height: { ideal: 960 } }, audio: false });
+        $("#pf-v").srcObject = S.stream;
+      } catch (e) {
+        stopCamera();
+        return fail(i, "Kamera tidak dapat dibuka", /NotAllowed|Permission/i.test(e.name + e.message) ? "Benarkan akses Kamera untuk app ini dalam Tetapan telefon." : esc(e.message), stepCam);
+      }
+      $("#pf-snap").onclick = async () => {
+        const v = $("#pf-v");
+        if (!v.videoWidth) return toast("Kamera belum sedia", "err");
+        ctx.photo = await captureSelfie(v, type, true, p.name);
+        stopCamera();
+        show(i, `<h3 style="margin:0 0 10px">Semak gambar</h3><img class="selfie-full" src="${URL.createObjectURL(ctx.photo)}" />
+          <div class="grid2 mt"><button class="btn ghost" id="pf-again">Ambil semula</button><button class="btn" id="pf-use">Hantar</button></div>`);
+        $("#pf-again").onclick = stepCam;
+        $("#pf-use").onclick = () => next("cam");
+      };
+    }
+    async function stepSend() {
+      const i = steps.indexOf("send");
+      show(i, `<div class="center" id="pf-busy"><div class="spin"></div><h3 style="margin:0 0 6px">Merekod kehadiran...</h3></div>`);
+      try {
+        const n = new Date();
+        const path = `${S.me.id}/kiosk/${dateKey(n)}/${n.getTime()}_${p.id.slice(0, 8)}_${type}.jpg`;
+        await S.sb.upload("selfies", path, ctx.photo, "image/jpeg");
+        const res = await S.sb.insert("attendance", {
+          user_id: p.id, type, source: "kiosk", verify: "selfie", selfie_path: path, device_id: deviceId(),
+          lat: ctx.lat ?? null, lng: ctx.lng ?? null, accuracy_m: ctx.acc ?? null,
+          ...(ctx.reason ? { reason: ctx.reason } : {}),
+        });
+        const row = res[0], t = new Date(row.ts);
+        S.kiosk.last.set(p.id, row);
+        let note = "";
+        if (type === "in" && useWH()) {
+          const late = t.getHours() * 60 + t.getMinutes() - minutesOf(st.work_start);
+          note = late > 0 ? `<span class="badge b-warn">Lewat ${late} minit</span>` : `<span class="badge b-ok">Tepat masa</span>`;
+        }
+        if (type === "break_out") note = `<span class="badge b-ok">Rehat ${breakLimit()} minit · tamat ${fmtTime(new Date(t.getTime() + breakLimit() * 60000))}</span>`;
+        show(steps.length, `<div class="center"><div class="big-ico ok">${I.ok}</div>
+          <h3 style="margin:0 0 2px">${TYPE[type].done} direkod</h3>
+          <div class="muted">${esc(p.name)}</div>
+          <div style="font-size:40px;font-weight:800;margin:4px 0">${fmtTime(t, true)}</div>${note}</div>
+          <button class="btn mt" id="pf-done">Selesai</button>`);
+        $("#pf-x").remove();
+        clearTimeout(idle);
+        const finish = () => { clearTimeout(auto); S.modalLocked = false; closeModal(); if ($("#k-q")) $("#k-q").value = ""; drawKiosk(); kioskLoad(); };
+        const auto = setTimeout(finish, 3500);
+        $("#pf-done").onclick = finish;
+      } catch (e) {
+        if (e.status === 401) { S.modalLocked = false; closeModal(); await S.sb.signOut(); localStorage.removeItem(KIOSK_KEY); return renderKioskLogin(); }
+        fail(i, "Gagal merekod", esc(e.message), stepSend);
+      }
+    }
+    if (needReason) stepWhy(); else if (hasOffice) stepGps(); else stepCam();
   }
 
   // ===================================================================
@@ -1256,7 +1551,7 @@
     box.innerHTML = items.map(({ r, url }) => `
       <div class="card" style="background:var(--bg);box-shadow:none">
         <div class="flex between"><b>${(TYPE[r.type] || TYPE.in).short} · ${fmtTime(new Date(r.ts), true)}
-          ${r.verify === "pin" ? '<span class="badge b-mute">🔐 PIN</span>' : r.verify === "none" ? '<span class="badge b-warn">⚠️ tanpa pengesahan</span>' : ""}</b>
+          ${r.source === "kiosk" ? '<span class="badge b-mute">🖥️ Kiosk</span>' : r.source === "manual" ? '<span class="badge b-mute">✍️ Manual HR</span>' : r.verify === "pin" ? '<span class="badge b-mute">🔐 PIN</span>' : r.verify === "none" ? '<span class="badge b-warn">⚠️ tanpa pengesahan</span>' : ""}</b>
           ${r.distance_m != null ? `<span class="badge b-brand">${Math.round(r.distance_m)} m</span>` : ""}</div>
         ${url ? `<img class="selfie-full mt" src="${url}" />` : `<p class="small muted">Tiada gambar</p>`}
         ${r.lat != null ? `<a class="btn sm soft mt" style="width:100%;text-decoration:none" href="https://www.google.com/maps?q=${r.lat},${r.lng}" target="_blank">${I.pin.replace("<svg", '<svg width="16" height="16" fill="currentColor"')} Lihat di peta (±${Math.round(r.accuracy_m || 0)} m)</a>` : ""}
@@ -1275,8 +1570,8 @@
       <div class="item" data-u="${p.id}">
         <div class="avatar">${esc(initials(p.name))}</div>
         <div class="grow"><div class="t1">${esc(p.name)} ${p.role === "admin" ? '<span class="badge b-brand">Admin</span>' : ""}</div>
-          <div class="t2">${esc(p.staff_no ? p.staff_no + " · " : "")}${esc(p.email)}</div></div>
-        ${!p.active ? `<button class="btn sm" data-approve="${p.id}">Aktifkan</button>` : p.device_id || p.role === "admin" ? "" : '<span class="badge b-mute">Belum log masuk</span>'}
+          <div class="t2">${esc(p.staff_no ? p.staff_no + " · " : "")}${p.has_account === false ? "Tiada app · punch di kiosk" : esc(p.email)}</div></div>
+        ${!p.active ? `<button class="btn sm" data-approve="${p.id}">Aktifkan</button>` : p.has_account === false ? '<span class="badge b-mute">🖥️ Kiosk</span>' : p.device_id || p.role === "admin" ? "" : '<span class="badge b-mute">Belum log masuk</span>'}
       </div>`;
     const code = S.settings.invite_code || "------";
     el.innerHTML = `
@@ -1290,9 +1585,19 @@
           <button class="btn sm" id="inv-new" style="background:rgba(255,255,255,.15);width:100%">Jana kod baharu</button>
         </div>
       </div>
-      <div class="sec-title">Aktif (${active.length})</div>
-      <div class="list">${active.length ? active.map(row).join("") : `<div class="empty">Belum ada pekerja. Kongsi kod jemputan di atas.</div>`}</div>
-      ${pending.length ? `<div class="sec-title">Tidak aktif (${pending.length})</div><div class="list">${pending.map(row).join("")}</div>` : ""}`;
+      <div class="sec-title flex between"><span>Aktif (${active.length})</span><button class="btn sm soft" id="st-add">＋ Tambah staf</button></div>
+      <div class="list">${active.length ? active.map(row).join("") : `<div class="empty">Belum ada pekerja. Kongsi kod jemputan di atas atau tekan Tambah staf.</div>`}</div>
+      ${pending.length ? `<div class="sec-title">Tidak aktif (${pending.length})</div><div class="list">${pending.map(row).join("")}</div>` : ""}
+      <div class="card kiosk-help">
+        <h3>🖥️ Mod Kiosk — satu peranti untuk semua staf</h3>
+        <ol class="small">
+          <li>Tekan <b>＋ Tambah staf</b> untuk staf yang tiada app.</li>
+          <li>Pasang app <b>ClockIn</b> (hijau) di telefon/tablet pejabat.</li>
+          <li>Di skrin log masuk, tekan <b>Mod Kiosk</b> &amp; log masuk dengan e-mel HR ini.</li>
+          <li>Staf pilih nama → ambil selfie → siap.</li>
+        </ol>
+        <button class="btn sm soft" id="st-kshare" style="width:100%">📤 Kongsi link muat turun app</button>
+      </div>`;
     const joinUrl = ((window.APP_CONFIG && window.APP_CONFIG.JOIN_URL) || "") + "?k=" + code;
     $("#inv-copy").onclick = () => {
       if (navigator.clipboard) navigator.clipboard.writeText(joinUrl).then(() => toast("Link disalin", "ok"), () => toast(joinUrl));
@@ -1310,6 +1615,13 @@
         S.settings.invite_code = c; toast("Kod baharu: " + c, "ok"); adminStaff(el);
       } catch (_) {}
     });
+    $("#st-add").onclick = () => staffAdd(() => adminStaff(el));
+    $("#st-kshare").onclick = () => {
+      const url = (window.APP_CONFIG && window.APP_CONFIG.JOIN_URL) || "";
+      const msg = `Muat turun app ClockIn untuk peranti kiosk pejabat:\n${url}\n\nSelepas pasang, tekan "Mod Kiosk" di skrin log masuk dan log masuk dengan akaun HR.`;
+      if (isAndroid && window.AndroidBridge.shareText) window.AndroidBridge.shareText(msg);
+      else if (navigator.clipboard) navigator.clipboard.writeText(msg).then(() => toast("Disalin", "ok"));
+    };
     $$("[data-approve]", el).forEach((b) => (b.onclick = async (e) => {
       e.stopPropagation();
       b.disabled = true;
@@ -1319,30 +1631,53 @@
     $$(".item[data-u]", el).forEach((it) => (it.onclick = () => staffEdit(people.find((p) => p.id === it.dataset.u), () => adminStaff(el))));
   }
 
+  function staffAdd(refresh) {
+    openModal(`<h2>Tambah staf</h2>
+      <p class="muted" style="margin:0">Untuk staf yang <b>tiada app</b>. Nama akan muncul di peranti Mod Kiosk (dan dalam jadual nanti).</p>
+      <label class="f">Nama penuh</label><input class="in" id="sa-name" autocomplete="off" />
+      <label class="f">No. pekerja (pilihan)</label><input class="in" id="sa-no" autocapitalize="characters" autocomplete="off" />
+      <p class="small muted" style="margin:8px 0 0">Jika staf ini daftar app ClockIn kemudian dengan <b>No. pekerja yang sama</b>, rekodnya akan bersambung secara automatik.</p>
+      <div class="grid2 mt"><button class="btn ghost" id="sa-x">Batal</button><button class="btn" id="sa-go">Tambah</button></div>`);
+    $("#sa-x").onclick = closeModal;
+    $("#sa-go").onclick = async () => {
+      const name = $("#sa-name").value.trim();
+      if (name.length < 2) return toast("Isi nama staf", "err");
+      const b = $("#sa-go"); b.disabled = true;
+      try {
+        await guard(() => S.sb.rpc("add_staff", { p_name: name, p_staff_no: $("#sa-no").value.trim() }));
+        toast(`${name} ditambah`, "ok"); closeModal(); refresh();
+      } catch (_) { b.disabled = false; }
+    };
+  }
+
   function staffEdit(p, refresh) {
     const self = p.id === S.me.id;
+    const noApp = p.has_account === false;
     openModal(`
-      <h2>${esc(p.name)}</h2><p class="muted" style="margin:0">${esc(p.email)}</p>
+      <h2>${esc(p.name)}</h2><p class="muted" style="margin:0">${noApp ? "🖥️ Tiada app — punch di peranti kiosk" : esc(p.email)}</p>
       <label class="f">Nama</label><input class="in" id="se-name" value="${esc(p.name)}" />
       <label class="f">No. pekerja</label><input class="in" id="se-no" value="${esc(p.staff_no || "")}" />
       <div class="flex between mt"><div><b>Akaun aktif</b><div class="small muted">Boleh punch</div></div>
         <label class="switch"><input type="checkbox" id="se-active" ${p.active ? "checked" : ""} ${self ? "disabled" : ""}/><span></span></label></div>
+      ${noApp ? `<button class="btn danger mt" id="se-del">Padam staf ini</button>` : `
       <div class="flex between mt"><div><b>Akses HR</b><div class="small muted">Boleh guna app ClockIn HR</div></div>
-        <label class="switch"><input type="checkbox" id="se-admin" ${p.role === "admin" ? "checked" : ""} ${self ? "disabled" : ""}/><span></span></label></div>
-      <div class="card mt" style="background:var(--bg);box-shadow:none">
+        <label class="switch"><input type="checkbox" id="se-admin" ${p.role === "admin" ? "checked" : ""} ${self ? "disabled" : ""}/><span></span></label></div>`}
+      ${noApp ? "" : `<div class="card mt" style="background:var(--bg);box-shadow:none">
         <div class="flex between"><div><b>Telefon berdaftar</b><div class="small muted">${p.device_id ? "Diikat pada satu telefon" : "Belum diikat"}</div></div>
         ${p.device_id ? `<button class="btn sm danger" id="se-reset">Reset telefon</button>` : ""}</div>
         <p class="small muted" style="margin:8px 0 0">Reset bila pekerja tukar telefon. Telefon seterusnya yang log masuk akan diikat.</p>
-      </div>
+      </div>`}
       <div class="grid2 mt"><button class="btn ghost" id="se-cancel">Batal</button><button class="btn" id="se-save">Simpan</button></div>`);
     $("#se-cancel").onclick = closeModal;
+    if ($("#se-del")) $("#se-del").onclick = () => confirmBox(`Padam ${p.name}?`, "Semua rekod kehadiran staf ini juga akan dipadam. Tindakan ini tidak boleh dibatalkan.<br><br>Jika hanya mahu hentikan sementara, matikan <b>Akaun aktif</b>.", "Ya, padam",
+      () => guard(() => S.sb.remove("profiles", `id=eq.${p.id}`)).then(() => { toast("Staf dipadam", "ok"); refresh(); }).catch(() => {}), true);
     if ($("#se-reset")) $("#se-reset").onclick = () => {
       guard(() => S.sb.update("profiles", `id=eq.${p.id}`, { device_id: null }))
         .then(() => { toast("Telefon direset", "ok"); closeModal(); refresh(); }).catch(() => {});
     };
     $("#se-save").onclick = async () => {
       const patch = { name: $("#se-name").value.trim() || p.name, staff_no: $("#se-no").value.trim() };
-      if (!self) { patch.active = $("#se-active").checked; patch.role = $("#se-admin").checked ? "admin" : "staff"; }
+      if (!self) { patch.active = $("#se-active").checked; if ($("#se-admin")) patch.role = $("#se-admin").checked ? "admin" : "staff"; }
       try { await guard(() => S.sb.update("profiles", `id=eq.${p.id}`, patch)); toast("Disimpan", "ok"); closeModal(); if (self) S.me.name = patch.name; refresh(); } catch (_) {}
     };
   }
