@@ -1220,18 +1220,31 @@
     const g = $("#k-grid");
     if (!g || !S.kiosk) return;
     const q = ($("#k-q") ? $("#k-q").value : "").trim().toLowerCase();
-    const list = S.kiosk.people.filter((p) => !q || (p.name || "").toLowerCase().includes(q) || (p.staff_no || "").toLowerCase().includes(q));
-    g.innerHTML = list.length ? list.map((p) => {
+    // ada jadual hari ini → tunjuk staf yang bertugas sahaja (bukan cuti), + yang sedang bekerja/rehat
+    const hasSched = S.kiosk.sched.size > 0;
+    const onDuty = (p) => {
+      const rs = S.kiosk.sched.get(p.id) || [];
+      if (rs.length && !rs.some((r) => r.off)) return true;
+      const st = kState(S.kiosk.last.get(p.id));
+      return st === "work" || st === "break";
+    };
+    const filtered = hasSched && !S.kioskAll;
+    const list = S.kiosk.people.filter((p) => (!filtered || onDuty(p)) && (!q || (p.name || "").toLowerCase().includes(q) || (p.staff_no || "").toLowerCase().includes(q)));
+    const hint = $(".k-hint");
+    if (hint) hint.textContent = filtered ? `Staf bertugas hari ini (${list.length}) · tekan nama anda` : "Tekan nama anda untuk punch";
+    const more = hasSched ? `<button class="k-all" id="k-all">${S.kioskAll ? "Tunjuk staf bertugas hari ini sahaja" : "Nama tiada? Tunjuk semua staf"}</button>` : "";
+    g.innerHTML = (list.length ? list.map((p) => {
       const st = K_STATE[kState(S.kiosk.last.get(p.id))];
       return `<button class="k-card" data-u="${p.id}"><div class="avatar">${esc(initials(p.name))}</div>
         <div class="k-name">${esc(p.name)}</div>${p.staff_no ? `<div class="k-no">${esc(p.staff_no)}</div>` : ""}
         <div class="k-st ${st.c}"><i></i>${st.t}</div>${kSchedTxt(p.id, true)}</button>`;
-    }).join("") : `<div class="empty" style="grid-column:1/-1">${S.kiosk.people.length ? "Nama tidak dijumpai." : "Belum ada staf. HR boleh tambah staf dalam app ClockIn HR → tab Pekerja."}</div>`;
+    }).join("") : `<div class="empty" style="grid-column:1/-1">${S.kiosk.people.length ? "Nama tidak dijumpai." : "Belum ada staf. HR boleh tambah staf dalam app ClockIn HR → tab Pekerja."}</div>`) + more;
+    if ($("#k-all")) $("#k-all").onclick = () => { S.kioskAll = !S.kioskAll; drawKiosk(); };
     $$(".k-card", g).forEach((b) => (b.onclick = () => kioskPerson(S.kiosk.people.find((p) => p.id === b.dataset.u))));
   }
 
   function kSchedTxt(uid, short) {
-    const rs = (S.kiosk && S.kiosk.sched.get(uid)) || [];
+    const rs = ((S.kiosk && S.kiosk.sched.get(uid)) || []).slice().sort((a, b) => minutesOf(a.start_time) - minutesOf(b.start_time));
     if (!rs.length) return "";
     if (rs.some((r) => r.off)) return `<div class="k-sch off">Cuti hari ini</div>`;
     return `<div class="k-sch">${rs.map((r) => esc(short ? `${shiftOf(r.shift).label} ${hm(r.start_time)}` : `${shiftTxt(r)}${r.station ? " · " + r.station : ""}`)).join(short ? " + " : "<br>")}</div>`;
@@ -1406,7 +1419,7 @@
           <button class="btn mt" id="pf-done">Selesai</button>`);
         $("#pf-x").remove();
         clearTimeout(idle);
-        const finish = () => { clearTimeout(auto); S.modalLocked = false; closeModal(); if ($("#k-q")) $("#k-q").value = ""; drawKiosk(); kioskLoad(); };
+        const finish = () => { clearTimeout(auto); S.modalLocked = false; closeModal(); S.kioskAll = false; if ($("#k-q")) $("#k-q").value = ""; drawKiosk(); kioskLoad(); };
         const auto = setTimeout(finish, 3500);
         $("#pf-done").onclick = finish;
       } catch (e) {

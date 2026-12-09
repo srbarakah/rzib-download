@@ -482,3 +482,4 @@ body.hr .tabs button.on::after { content: ""; position: absolute; top: -9px; lef
 .nmatch { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .nmatch b { width: 96px; flex: none; font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
 .nmatch select { padding: 10px; font-size: 14px; }
+.k-all { grid-column: 1 / -1; margin-top: 6px; border: 1.5px dashed #B6C7C4; background: transparent; border-radius: 14px; padding: 14px; color: var(--muted); font-weight: 600; font-size: 14px; }
