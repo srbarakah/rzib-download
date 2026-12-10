@@ -153,6 +153,39 @@
   const normName = (n) => String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const IGNORE_NAME = /^(pt|p t|part ?time|kosong|tiada|nil)$/i;
   const weekStart = (d) => addDays(startOfDay(d), -((d.getDay() + 6) % 7));
+  // ---------- MC / Cuti ----------
+  const LEAVE = { mc: { l: "MC", i: "🤒" }, cuti: { l: "Cuti", i: "🏖️" }, kecemasan: { l: "Cuti kecemasan", i: "🚨" }, lain: { l: "Lain-lain", i: "📝" } };
+  const leaveTxt = (lv) => `${(LEAVE[lv.kind] || LEAVE.lain).i} ${(LEAVE[lv.kind] || LEAVE.lain).l}${lv.note ? " · " + lv.note : ""}`;
+  async function fetchLeaves(from, to, userId) {
+    let q = `select=*,profiles(name,staff_no)&date_from=lte.${dateKey(to)}&date_to=gte.${dateKey(from)}&order=date_from.desc&limit=2000`;
+    if (userId) q += `&user_id=eq.${userId}`;
+    return S.sb.select("leaves", q);
+  }
+  const leaveMap = (list) => { const m = new Map(); (list || []).forEach((l) => m.set(l.user_id, l)); return m; };
+
+  function leaveModal(p, done) {
+    const today = dateKey(new Date());
+    let kind = "mc";
+    openModal(`<h2>Tanda MC / Cuti</h2><p class="muted" style="margin:0">${esc(p.name)}</p>
+      <div class="lv-kinds">${Object.entries(LEAVE).map(([k, v]) => `<button data-k="${k}" class="${k === kind ? "on" : ""}">${v.i}<b>${v.l}</b></button>`).join("")}</div>
+      <div class="grid2"><div><label class="f">Dari</label><input class="in" type="date" id="lv-from" value="${today}" /></div>
+        <div><label class="f">Hingga</label><input class="in" type="date" id="lv-to" value="${today}" /></div></div>
+      <label class="f">Catatan (pilihan)</label><input class="in" id="lv-note" placeholder="Cth: demam, klinik Bandar" />
+      <div class="grid2 mt"><button class="btn ghost" id="lv-x">Batal</button><button class="btn" id="lv-go">Simpan</button></div>`);
+    $$(".lv-kinds button").forEach((b) => (b.onclick = () => { kind = b.dataset.k; $$(".lv-kinds button").forEach((x) => x.classList.toggle("on", x === b)); }));
+    $("#lv-from").onchange = () => { if ($("#lv-to").value < $("#lv-from").value) $("#lv-to").value = $("#lv-from").value; };
+    $("#lv-x").onclick = closeModal;
+    $("#lv-go").onclick = async () => {
+      const from = $("#lv-from").value, to = $("#lv-to").value || from;
+      if (!from) return toast("Pilih tarikh", "err");
+      if (to < from) return toast("Tarikh 'hingga' mesti selepas 'dari'", "err");
+      try {
+        await guard(() => S.sb.insert("leaves", { user_id: p.id, kind, date_from: from, date_to: to, note: $("#lv-note").value.trim() || null }));
+        toast(`${LEAVE[kind].l} ditanda untuk ${p.name}`, "ok"); closeModal(); if (done) done();
+      } catch (_) {}
+    };
+  }
+
   async function fetchSchedules(from, to, userId) {
     let q = `select=*&work_date=gte.${dateKey(from)}&work_date=lte.${dateKey(to)}&order=work_date.asc,shift.asc&limit=10000`;
     if (userId) q += `&user_id=eq.${userId}`;
@@ -1248,6 +1281,7 @@
         S.sb.select("companies", `id=eq.${S.me.company_id}&select=*`),
         fetchSchedules(today, today).catch(() => []),
       ]);
+      S.kLeave = leaveMap(await fetchLeaves(today, today).catch(() => []));
       if (co && co[0]) S.settings = co[0];
       const sched = new Map();
       (sch || []).forEach((r) => { if (r.user_id) { if (!sched.has(r.user_id)) sched.set(r.user_id, []); sched.get(r.user_id).push(r); } });
@@ -1270,8 +1304,10 @@
     const hasSched = S.kiosk.sched.size > 0;
     const onDuty = (p) => {
       const rs = S.kiosk.sched.get(p.id) || [];
-      if (rs.length && !rs.some((r) => r.off)) return true;
       const st = kState(S.kiosk.last.get(p.id));
+      if (st === "work" || st === "break") return true;
+      if (S.kLeave && S.kLeave.has(p.id)) return false;
+      if (rs.length && !rs.some((r) => r.off)) return true;
       return st === "work" || st === "break";
     };
     const filtered = hasSched && !S.kioskAll;
@@ -1562,10 +1598,12 @@
       fetchAttendance({ from: today, to: addDays(today, 1) }),
       fetchAway(today, addDays(today, 1)).catch(() => []),
       fetchSchedules(today, today).catch(() => []),
+      fetchLeaves(today, today).catch(() => []),
     ])).catch(() => null);
     if (!res) { if (!quiet) el.innerHTML = `<div class="empty">Gagal memuat. Tekan ↻ untuk cuba lagi.</div>`; return; }
     if (S.tab !== "today" || !el.isConnected) return;
-    const [peopleAll, rows, away, sch] = res;
+    const [peopleAll, rows, away, sch, lvs] = res;
+    const lvBy = leaveMap(lvs);
     const schBy = new Map();
     (sch || []).forEach((r) => { if (r.user_id) { if (!schBy.has(r.user_id)) schBy.set(r.user_id, []); schBy.get(r.user_id).push(r); } });
     const nowM = new Date().getHours() * 60 + new Date().getMinutes();
@@ -1577,7 +1615,8 @@
       const g = byUser.get(p.id);
       if (!g || !g.in) {
         const rs = schBy.get(p.id) || [];
-        if (rs.some((r) => r.off)) return { k: "off", t: "Cuti", tm: "" };
+        if (lvBy.has(p.id)) return { k: "leave", t: leaveTxt(lvBy.get(p.id)), tm: "" };
+        if (rs.some((r) => r.off)) return { k: "off", t: "Cuti (jadual)", tm: "" };
         const d = dayShift(rs);
         if (d) return d.start <= nowM
           ? { k: "late", t: `${d.label} ${d.start_txt}`, tm: `+${fmtDur(nowM - d.start)}` }
@@ -1591,7 +1630,7 @@
     const all = people.map((p) => ({ p, st: statusOf(p) })).filter((x) => x.st.k !== "none");   // tiada jadual & tiada punch → sembunyi
     const cnt = (...ks) => all.filter((x) => ks.includes(x.st.k)).length;
     const present = cnt("work", "break", "over", "done");
-    const total = all.filter((x) => x.st.k !== "off").length;
+    const total = all.filter((x) => x.st.k !== "off" && x.st.k !== "leave").length;
     const working = cnt("work"), onBreak = cnt("break", "over"), done = cnt("done");
     const late = cnt("late"), absent = cnt("absent");
     const overBreak = cnt("over");
@@ -1601,7 +1640,7 @@
     // kumpulan (satu dipaparkan pada satu masa)
     const SEG = [
       ["late", "Belum punch", ["late"]], ["absent", "Belum hadir", ["absent"]], ["work", "Bekerja", ["work", "over", "break"]],
-      ["soon", "Akan masuk", ["soon"]], ["done", "Tamat", ["done"]], ["off", "Cuti", ["off"]],
+      ["soon", "Akan masuk", ["soon"]], ["done", "Tamat", ["done"]], ["off", "Cuti / MC", ["leave", "off"]],
     ].map(([k, l, ks]) => ({ k, l, ks, n: cnt(...ks) })).filter((x) => x.n);
     if (!SEG.some((x) => x.k === S.dashSeg)) S.dashSeg = (SEG[0] || {}).k;
     const seg = SEG.find((x) => x.k === S.dashSeg);
@@ -1641,7 +1680,18 @@
     $$(".prow[data-u]", el).forEach((it) => (it.onclick = () => {
       const g = byUser.get(it.dataset.u);
       const p = people.find((x) => x.id === it.dataset.u);
-      if (g) dayDetail(g); else toast(`${p.name} belum hadir hari ini`);
+      if (g) return dayDetail(g);
+      const lv = lvBy.get(p.id);
+      openModal(`<h2>${esc(p.name)}</h2><p class="muted" style="margin:0 0 12px">Belum punch hari ini</p>
+        ${lv ? `<div class="card" style="background:var(--bg);box-shadow:none"><b>${esc(leaveTxt(lv))}</b><div class="small muted">${fmtDateShort(parseKey(lv.date_from))}${lv.date_to !== lv.date_from ? " – " + fmtDateShort(parseKey(lv.date_to)) : ""}</div></div>
+          <button class="btn danger mt" id="pa-del">Batalkan ${esc((LEAVE[lv.kind] || LEAVE.lain).l)}</button>`
+          : `<button class="btn mt" id="pa-lv">🤒 Tanda MC / Cuti</button>`}
+        <button class="btn ghost mt" id="pa-x">Tutup</button>`);
+      $("#pa-x").onclick = closeModal;
+      if ($("#pa-lv")) $("#pa-lv").onclick = () => leaveModal(p, () => adminToday(el, true));
+      if ($("#pa-del")) $("#pa-del").onclick = async () => {
+        try { await guard(() => S.sb.remove("leaves", `id=eq.${lv.id}`)); toast("Dibatalkan", "ok"); closeModal(); adminToday(el, true); } catch (_) {}
+      };
     }));
   }
 
@@ -1801,8 +1851,18 @@
         ${p.device_id ? `<button class="btn sm danger" id="se-reset">Reset telefon</button>` : ""}</div>
         <p class="small muted" style="margin:8px 0 0">Reset bila pekerja tukar telefon. Telefon seterusnya yang log masuk akan diikat.</p>
       </div>`}
+      <div class="card mt" style="background:var(--bg);box-shadow:none">
+        <div class="flex between"><b>MC / Cuti</b><button class="btn sm soft" id="se-lv">＋ Tanda</button></div>
+        <div id="se-lvs" class="small muted" style="margin-top:6px">Memuat...</div>
+      </div>
       <div class="grid2 mt"><button class="btn ghost" id="se-cancel">Batal</button><button class="btn" id="se-save">Simpan</button></div>`);
     $("#se-cancel").onclick = closeModal;
+    $("#se-lv").onclick = () => leaveModal(p, () => staffEdit(p, refresh));
+    fetchLeaves(addDays(new Date(), -90), addDays(new Date(), 365), p.id).then((ls) => {
+      const box = $("#se-lvs"); if (!box) return;
+      box.innerHTML = ls.length ? ls.slice(0, 8).map((l) => `<div class="flex between lv-row"><span><b style="color:var(--ink)">${esc(leaveTxt(l))}</b><br>${fmtDateShort(parseKey(l.date_from))}${l.date_to !== l.date_from ? " – " + fmtDateShort(parseKey(l.date_to)) : ""}</span><button class="btn sm ghost" data-lv="${l.id}">Padam</button></div>`).join("") : "Tiada rekod 90 hari lepas.";
+      $$("[data-lv]", box).forEach((b) => (b.onclick = async () => { try { await guard(() => S.sb.remove("leaves", `id=eq.${b.dataset.lv}`)); staffEdit(p, refresh); } catch (_) {} }));
+    }).catch(() => { const box = $("#se-lvs"); if (box) box.textContent = "—"; });
     if ($("#se-del")) $("#se-del").onclick = () => confirmBox(`Padam ${p.name}?`, "Semua rekod kehadiran staf ini juga akan dipadam. Tindakan ini tidak boleh dibatalkan.<br><br>Jika hanya mahu hentikan sementara, matikan <b>Akaun aktif</b>.", "Ya, padam",
       () => guard(() => S.sb.remove("profiles", `id=eq.${p.id}`)).then(() => { toast("Staf dipadam", "ok"); refresh(); }).catch(() => {}), true);
     if ($("#se-reset")) $("#se-reset").onclick = () => {
@@ -2414,13 +2474,15 @@
       const b = $("#ex-xlsx"); b.disabled = true;
       let away = [];
       try { away = (await fetchAway(from, addDays(to, 1))) || []; } catch (_) {}
-      try { exportXlsx(rows, sum, f, "", away); } catch (e) { toast("Gagal jana laporan: " + e.message, "err"); }
+      let lvs = [];
+      try { lvs = (await fetchLeaves(parseKey(f.from), parseKey(f.to))) || []; } catch (_) {}
+      try { exportXlsx(rows, sum, f, "", away, lvs); } catch (e) { toast("Gagal jana laporan: " + e.message, "err"); }
       b.disabled = false;
     };
   }
 
   // ---------- Laporan Excel ----------
-  function exportXlsx(raw, sum, f, who, away) {
+  function exportXlsx(raw, sum, f, who, away, leaves) {
     const co = (S.settings && S.settings.company_name) || APP_NAME;
     // masa sebenar Excel (pecahan hari) dipapar sebagai [h]:mm — boleh guna formula
     const tm = (m) => (m == null ? "" : { v: Math.round(m) / 1440, s: "hm" });
@@ -2456,24 +2518,41 @@
       per.set(g.user_id, a);
     }
     (away || []).forEach((e) => { const a = per.get(e.user_id); if (a) a.away++; });
+    // MC / Cuti: kira hari dalam tempoh laporan
+    const lvDays = [];
+    (leaves || []).forEach((l) => {
+      for (let d = parseKey(l.date_from > f.from ? l.date_from : f.from); dateKey(d) <= (l.date_to < f.to ? l.date_to : f.to); d = addDays(d, 1)) {
+        lvDays.push({ user_id: l.user_id, date: dateKey(d), l });
+        let a = per.get(l.user_id);
+        if (!a) { a = { name: (l.profiles && l.profiles.name) || "?", staff_no: (l.profiles && l.profiles.staff_no) || "", days: 0, min: 0, mDays: 0, over: 0, short: 0, away: 0, ot: 0 }; per.set(l.user_id, a); }
+        a.lv = (a.lv || 0) + 1;
+      }
+    });
     const people = [...per.values()].sort((x, y) => x.name.localeCompare(y.name));
     const cols1 = ["No Pekerja", "Nama", "Hari Hadir", "Jumlah Jam", "Purata Sehari"]
-      .concat(useDaily() ? ["Lebih Masa (OT)", "Kurang Jam (hari)"] : []).concat(["Lebih Rehat (kali)", "Luar Kawasan (kali)"]);
+      .concat(useDaily() ? ["Lebih Masa (OT)", "Kurang Jam (hari)"] : []).concat(["MC / Cuti (hari)", "Lebih Rehat (kali)", "Luar Kawasan (kali)"]);
     const red = (n) => (n ? { v: n, s: "r" } : 0);
     const rows1 = head("Ringkasan Kehadiran", cols1)
       .concat(people.map((a) => [a.staff_no, a.name, a.days, tm(a.min), a.mDays ? tm(a.min / a.mDays) : ""]
-        .concat(useDaily() ? [tm(a.ot), red(a.short)] : []).concat([red(a.over), red(a.away)])));
+        .concat(useDaily() ? [tm(a.ot), red(a.short)] : []).concat([a.lv || 0, red(a.over), red(a.away)])));
     const merges1 = [];
     if (useDaily()) { rows1.push([], [`Sasaran ${fmtHM(dailyMin())} jam sehari (${inclBreak() ? "termasuk" : "tidak termasuk"} rehat). Jumlah Jam dalam format jam:minit.`]); merges1.push(`A${rows1.length}:${XLSX_LITE.colName(cols1.length - 1)}${rows1.length}`); }
 
     // 2. Harian — disusun ikut nama, kemudian tarikh
-    const daily = [...sum].sort((a, b) => a.name.localeCompare(b.name) || (a.date < b.date ? -1 : 1));
+    const lvRows = lvDays.filter((x) => !sum.some((g) => g.user_id === x.user_id && g.date === x.date))
+      .map((x) => ({ user_id: x.user_id, date: x.date, name: per.get(x.user_id).name, leave: x.l }));
+    const daily = [...sum, ...lvRows].sort((a, b) => a.name.localeCompare(b.name) || (a.date < b.date ? -1 : 1));
     const rows2 = head("Kehadiran Harian", ["Tarikh", "Hari", "Nama", "Mula Kerja", "Tamat Kerja", "Rehat (min)", "Jam Kerja"].concat(useDaily() ? ["Lebih Masa (OT)"] : []).concat(["Catatan"]));
     let last = null;
     daily.forEach((g) => {
       if (last && last !== g.user_id) rows2.push([]);
       last = g.user_id;
-      const d = parseKey(g.date), n = notes(g);
+      const d = parseKey(g.date);
+      if (g.leave) {
+        rows2.push([g.date, HARI[d.getDay()], g.name, "", "", "", ""].concat(useDaily() ? [""] : []).concat([{ v: `${(LEAVE[g.leave.kind] || LEAVE.lain).l}${g.leave.note ? " — " + g.leave.note : ""}`, s: "b" }]));
+        return;
+      }
+      const n = notes(g);
       rows2.push([g.date, HARI[d.getDay()], g.name, g.in ? fmtTime(new Date(g.in.ts)) : "", g.out ? fmtTime(new Date(g.out.ts)) : "",
         g.breakMin != null ? Math.round(g.breakMin) : "", tm(g.minutes)].concat(useDaily() ? [g.otMin > 0 ? tm(g.otMin) : ""] : []).concat([n ? { v: n, s: "r" } : ""]));
     });
@@ -2482,7 +2561,7 @@
     // tajuk & tempoh digabung merentas lajur supaya lajur pertama tidak jadi lebar
     const top = (n) => [`A1:${XLSX_LITE.colName(n - 1)}1`, `A2:${XLSX_LITE.colName(n - 1)}2`];
     const sheets = [
-      { name: "Ringkasan", freeze: H, widths: [12, 26, 11, 13, 14].concat(useDaily() ? [16, 17] : []).concat([17, 18]), rows: rows1, merges: top(cols1.length).concat(merges1) },
+      { name: "Ringkasan", freeze: H, widths: [12, 26, 11, 13, 14].concat(useDaily() ? [16, 17] : []).concat([15, 17, 18]), rows: rows1, merges: top(cols1.length).concat(merges1) },
       { name: "Harian", freeze: H, widths: [12, 9, 24, 11, 11, 11, 11].concat(useDaily() ? [14] : []).concat([60]), rows: rows2, merges: top(useDaily() ? 9 : 8) },
     ];
     const bytes = XLSX_LITE.build(sheets);
