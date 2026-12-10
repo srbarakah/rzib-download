@@ -5,6 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0B4F4A" />
   <title>ClockIn</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="ClockIn" />
+  <link rel="manifest" id="mf" href="manifest-staff.json" />
+  <link rel="apple-touch-icon" id="ati" href="icons/icon-staff-180.png" />
+  <link rel="icon" id="fav" href="icons/icon-staff-192.png" />
+  <script>
+    // HR & staf guna fail yang sama: tukar nama/ikon ikut ?mode=hr (untuk Add to Home Screen)
+    (function () {
+      var hr = /[?&]mode=hr\b/.test(location.search);
+      if (!hr) return;
+      document.title = "ClockIn HR";
+      document.getElementById("mf").href = "manifest-hr.json";
+      document.getElementById("ati").href = "icons/icon-hr-180.png";
+      document.getElementById("fav").href = "icons/icon-hr-192.png";
+      document.querySelector('meta[name="apple-mobile-web-app-title"]').content = "ClockIn HR";
+      document.querySelector('meta[name="theme-color"]').content = "#1E3A8A";
+    })();
+  </script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>

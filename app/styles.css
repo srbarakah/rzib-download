@@ -500,3 +500,7 @@ body.hr .tabs button.on::after { content: ""; position: absolute; top: -9px; lef
 .pst b { color: var(--ink); font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .pst b.late { color: #C2410C; }
 .av-soon { background: #F1F3F8 !important; color: #6B7390 !important; }
+.ios-tip { display: flex; gap: 12px; align-items: flex-start; margin-top: 14px; padding: 14px 16px; border-radius: 14px; background: #EEF2FF; color: #1E293B; font-size: 22px; text-align: left; }
+.ios-tip span { display: flex; flex-direction: column; font-size: 15px; }
+.ios-tip small { color: #475569; font-size: 13px; line-height: 1.45; margin-top: 2px; }
+.ios-share { display: inline !important; vertical-align: -2px; }

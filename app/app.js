@@ -17,6 +17,18 @@
   const APP_NAME = IS_HR ? "ClockIn HR" : "ClockIn";
   const canPunch = !IS_HR;   // web: punch guna gambar + GPS (tanpa cap jari)
   const isWeb = !isAndroid && !testMode;
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isStandalone = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  // Skrin sentiasa hidup (kiosk): Android → bridge, web/iOS → Wake Lock API
+  async function keepAwake(on) {
+    if (isAndroid && window.AndroidBridge.keepScreenOn) return window.AndroidBridge.keepScreenOn(on);
+    try {
+      if (on && "wakeLock" in navigator) {
+        if (!S.wake || S.wake.released) S.wake = await navigator.wakeLock.request("screen");
+        if (!S.wakeHook) { S.wakeHook = true; document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && isKiosk()) keepAwake(true); }); }
+      } else if (!on && S.wake) { await S.wake.release(); S.wake = null; }
+    } catch (_) {}
+  }
   if (IS_HR) {
     const r = document.documentElement.style;
     r.setProperty("--brand", "#1E3A8A"); r.setProperty("--brand-d", "#172554"); r.setProperty("--brand-l", "#DBEAFE");
@@ -280,6 +292,7 @@
           ${mode === "signup" && !IS_HR ? `<p class="small muted center" style="margin:12px 0 0">Minta kod jemputan daripada HR syarikat anda.</p>` : ""}
           ${IS_HR ? `<p class="small muted center" style="margin:12px 0 0">${mode === "signup" ? "Satu akaun HR = satu syarikat. Selepas daftar, anda akan dapat kod jemputan untuk pekerja." : "Hanya akaun HR boleh log masuk di sini."}</p>` : ""}
         </div>
+        ${isWeb && isIOS && !isStandalone ? `<div class="ios-tip">📲 <span><b>Pasang di skrin utama</b><small>Tekan butang <b>Kongsi</b> <svg class="ios-share" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#2563EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg> di Safari, kemudian pilih <b>Add to Home Screen</b>. App akan dibuka penuh skrin macam app biasa.</small></span></div>` : ""}
         ${!IS_HR && mode === "login" ? `<button class="kiosk-link" id="a-kiosk">🖥️ <span><b>Mod Kiosk</b><small>Satu telefon/tablet pejabat untuk semua staf</small></span><i>›</i></button>` : ""}
         ${!S.cfgFromFile ? `<button class="btn sm ghost" id="a-cfg" style="margin:8px auto 0;border:0">Tukar pelayan</button>` : ""}
       </div>`;
@@ -422,7 +435,7 @@
   async function logout() {
     stopTimers();
     localStorage.removeItem(KIOSK_KEY);
-    if (isAndroid && window.AndroidBridge.keepScreenOn) window.AndroidBridge.keepScreenOn(false);
+    keepAwake(false);
     await S.sb.signOut();
     S.me = null; S.tab = "today";
     renderAuth();
@@ -1204,7 +1217,7 @@
 
   function renderKiosk() {
     stopTimers();
-    if (isAndroid && window.AndroidBridge.keepScreenOn) window.AndroidBridge.keepScreenOn(true);
+    keepAwake(true);
     app.innerHTML = `
       <div class="kiosk">
         <div class="k-top">
@@ -2476,9 +2489,21 @@
     const name = `Kehadiran_${co.replace(/[^A-Za-z0-9]+/g, "_")}_${f.from}_${f.to}.xlsx`;
     const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     if (isAndroid && window.AndroidBridge.shareBase64) return window.AndroidBridge.shareBase64(name, XLSX_LITE.toBase64(bytes), mime);
-    const el = document.createElement("a");
-    el.href = URL.createObjectURL(new Blob([bytes], { type: mime }));
-    el.download = name; document.body.appendChild(el); el.click(); el.remove();
+    const blob = new Blob([bytes], { type: mime });
+    // iPhone/iPad: buka menu Kongsi (WhatsApp, Fail, Mel...) jika boleh
+    if (isIOS && navigator.canShare) {
+      const file = new File([blob], name, { type: mime });
+      if (navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file], title: name }).catch((e) => { if (e && e.name !== "AbortError") dl(); });
+        return bytes;
+      }
+    }
+    function dl() {
+      const el = document.createElement("a");
+      el.href = URL.createObjectURL(blob);
+      el.download = name; document.body.appendChild(el); el.click(); el.remove();
+    }
+    dl();
     return bytes;
   }
   window.__exportXlsx = exportXlsx; // untuk ujian
