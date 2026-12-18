@@ -14,19 +14,10 @@
   <link rel="apple-touch-icon" id="ati" href="icons/icon-staff-180.png" />
   <link rel="icon" id="fav" href="icons/icon-staff-192.png" />
   <script>
-    // HR & staf guna fail yang sama: tukar nama/ikon ikut ?mode=hr (untuk Add to Home Screen)
-    (function () {
-      var hr = /[?&]mode=hr\b/.test(location.search);
-      if (!hr) return;
-      document.title = "ClockIn HR";
-      document.getElementById("mf").href = "manifest-hr.json";
-      document.getElementById("ati").href = "icons/icon-hr-180.png";
-      document.getElementById("fav").href = "icons/icon-hr-192.png";
-      document.querySelector('meta[name="apple-mobile-web-app-title"]').content = "ClockIn HR";
-      document.querySelector('meta[name="theme-color"]').content = "#1E3A8A";
-    })();
+    // mod HR ada halaman sendiri (/hr/) supaya ikon & pembukaan di iPhone betul
+    if (/[?&]mode=hr\b/.test(location.search) && /\/app\/(index\.html)?$/.test(location.pathname)) location.replace("../hr/" + location.search + location.hash);
   </script>
-  <link rel="stylesheet" href="styles.css?v=324" />
+  <link rel="stylesheet" href="styles.css?v=325" />
 </head>
 <body>
   <div id="app"></div>
@@ -40,7 +31,7 @@
 
   <script>
     // Auto-kemas kini: jika ada versi baharu di pelayan, muat semula sekali
-    window.WEB_VER = "324";
+    window.WEB_VER = "325";
     (function () {
       function check() {
         fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (v) {
@@ -51,10 +42,10 @@
       document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") check(); });
     })();
   </script>
-  <script src="config.js?v=324"></script>
-  <script src="sb.js?v=324"></script>
-  <script src="xlsx.js?v=324"></script>
-  <script src="jadual.js?v=324"></script>
-  <script src="app.js?v=324"></script>
+  <script src="config.js?v=325"></script>
+  <script src="sb.js?v=325"></script>
+  <script src="xlsx.js?v=325"></script>
+  <script src="jadual.js?v=325"></script>
+  <script src="app.js?v=325"></script>
 </body>
 </html>

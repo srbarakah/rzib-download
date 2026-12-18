@@ -1,5 +1,52 @@
 <!doctype html>
-<html lang="ms"><head><meta charset="utf-8"><title>ClockIn HR</title>
-<meta http-equiv="refresh" content="0; url=../app/?mode=hr">
-<script>location.replace("../app/?mode=hr");</script></head>
-<body><a href="../app/?mode=hr">Buka ClockIn HR</a></body></html>
+<html lang="ms">
+<head>
+  <meta charset="utf-8" />
+  <base href="../app/" />
+  <meta http-equiv="Cache-Control" content="no-cache" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1E3A8A" />
+  <title>ClockIn HR</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="ClockIn HR" />
+  <link rel="manifest" id="mf" href="/rzib-download/hr/manifest.json" />
+  <link rel="apple-touch-icon" id="ati" href="/rzib-download/app/icons/icon-hr-180.png" />
+  <link rel="icon" id="fav" href="/rzib-download/app/icons/icon-hr-192.png" />
+  <script>
+    // pastikan app berjalan dalam mod HR
+    if (!/[?&]mode=hr\b/.test(location.search)) history.replaceState(null, "", location.pathname + "?mode=hr" + location.hash);
+  </script>
+  <link rel="stylesheet" href="styles.css?v=325" />
+</head>
+<body>
+  <div id="app"></div>
+
+  <!-- Modal umum -->
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="sheet" id="modal-body"></div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    // Auto-kemas kini: jika ada versi baharu di pelayan, muat semula sekali
+    window.WEB_VER = "325";
+    (function () {
+      function check() {
+        fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (v) {
+          if (v.v && v.v !== window.WEB_VER && !sessionStorage.getItem("rl" + v.v)) { sessionStorage.setItem("rl" + v.v, "1"); location.reload(); }
+        }).catch(function () {});
+      }
+      check();
+      document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") check(); });
+    })();
+  </script>
+  <script src="config.js?v=325"></script>
+  <script src="sb.js?v=325"></script>
+  <script src="xlsx.js?v=325"></script>
+  <script src="jadual.js?v=325"></script>
+  <script src="app.js?v=325"></script>
+</body>
+</html>
