@@ -11,7 +11,7 @@
   async function loadLib() {
     if (lib) return lib;
     lib = await import("./pdfjs/pdf.min.js");
-    lib.GlobalWorkerOptions.workerSrc = new URL("./pdfjs/pdf.worker.min.js", location.href).href;
+    lib.GlobalWorkerOptions.workerSrc = new URL("./pdfjs/pdf.worker.min.js", document.baseURI).href;
     return lib;
   }
 
