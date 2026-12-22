@@ -1726,18 +1726,18 @@
       <button class="btn ghost mt" id="dd-close">Tutup</button>`);
     $("#dd-close").onclick = closeModal;
     const items = await Promise.all(g.rows.map(async (r) => {
-      let url = null;
-      if (r.selfie_path) { try { url = await S.sb.signedUrl("selfies", r.selfie_path); } catch (_) {} }
-      return { r, url };
+      let url = null, err = "";
+      if (r.selfie_path) { try { url = await S.sb.signedUrl("selfies", r.selfie_path); } catch (e) { err = e.message || String(e); } }
+      return { r, url, err };
     }));
     const box = $("#dd-list");
     if (!box) return;
-    box.innerHTML = items.map(({ r, url }) => `
+    box.innerHTML = items.map(({ r, url, err }) => `
       <div class="card" style="background:var(--bg);box-shadow:none">
         <div class="flex between"><b>${(TYPE[r.type] || TYPE.in).short} · ${fmtTime(new Date(r.ts), true)}
           ${r.source === "kiosk" ? '<span class="badge b-mute">🖥️ Kiosk</span>' : r.source === "manual" ? '<span class="badge b-mute">✍️ Manual HR</span>' : r.verify === "pin" ? '<span class="badge b-mute">🔐 PIN</span>' : r.verify === "none" ? '<span class="badge b-warn">⚠️ tanpa pengesahan</span>' : ""}</b>
           ${r.distance_m != null ? `<span class="badge b-brand">${Math.round(r.distance_m)} m</span>` : ""}</div>
-        ${url ? `<img class="selfie-full mt" src="${url}" />` : `<p class="small muted">Tiada gambar</p>`}
+        ${url ? `<img class="selfie-full mt" src="${url}" />` : r.selfie_path ? `<p class="small" style="color:var(--err)">Gambar tak dapat dibuka: ${esc(err)}</p>` : `<p class="small muted">Tiada gambar</p>`}
         ${r.lat != null ? `<a class="btn sm soft mt" style="width:100%;text-decoration:none" href="https://www.google.com/maps?q=${r.lat},${r.lng}" target="_blank">${I.pin.replace("<svg", '<svg width="16" height="16" fill="currentColor"')} Lihat di peta (±${Math.round(r.accuracy_m || 0)} m)</a>` : ""}
         ${r.reason ? `<p class="small" style="background:var(--err-l);color:#7F1D1D;padding:8px 10px;border-radius:10px;margin:8px 0 0">📝 <b>Alasan lewat:</b> ${esc(r.reason)}</p>` : ""}
         ${r.note ? `<p class="small muted">${esc(r.note)}</p>` : ""}

@@ -17,7 +17,7 @@
     // mod HR ada halaman sendiri (/hr/) supaya ikon & pembukaan di iPhone betul
     if (/[?&]mode=hr\b/.test(location.search) && /\/app\/(index\.html)?$/.test(location.pathname)) location.replace("../hr/" + location.search + location.hash);
   </script>
-  <link rel="stylesheet" href="styles.css?v=326" />
+  <link rel="stylesheet" href="styles.css?v=327" />
 </head>
 <body>
   <div id="app"></div>
@@ -31,7 +31,7 @@
 
   <script>
     // Auto-kemas kini: jika ada versi baharu di pelayan, muat semula sekali
-    window.WEB_VER = "326";
+    window.WEB_VER = "327";
     (function () {
       function check() {
         fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (v) {
@@ -42,10 +42,10 @@
       document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") check(); });
     })();
   </script>
-  <script src="config.js?v=326"></script>
-  <script src="sb.js?v=326"></script>
-  <script src="xlsx.js?v=326"></script>
-  <script src="jadual.js?v=326"></script>
-  <script src="app.js?v=326"></script>
+  <script src="config.js?v=327"></script>
+  <script src="sb.js?v=327"></script>
+  <script src="xlsx.js?v=327"></script>
+  <script src="jadual.js?v=327"></script>
+  <script src="app.js?v=327"></script>
 </body>
 </html>
